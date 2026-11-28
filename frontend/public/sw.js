@@ -1,4 +1,4 @@
-const VERSION = 'v3';
+const VERSION = 'v4';
 const CACHE = `invoices-shell-${VERSION}`;
 const PRECACHE = ['/', '/index.html', '/manifest.webmanifest', '/icons/icon-192.svg', '/icons/icon-512.svg'];
 const SYNC_TAG = 'invoice-app-sync';
@@ -8,7 +8,7 @@ self.addEventListener('install', event => {
 self.addEventListener('activate', event => {
   event.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(key => key.startsWith('invoices-shell-') && key !== CACHE).map(key => caches.delete(key)))).then(() => self.clients.claim()));
 });
- self.addEventListener('message', event => {
+self.addEventListener('message', event => {
   if (event.data?.type === 'SKIP_WAITING') void self.skipWaiting();
 });
 self.addEventListener('sync', event => {
@@ -26,8 +26,10 @@ self.addEventListener('fetch', event => {
     }).catch(async () => (await caches.match(request)) ?? (await caches.match('/')) ?? Response.error()));
     return;
   }
-  if (url.pathname.startsWith('/assets/') || url.pathname === '/manifest.webmanifest' || url.pathname.startsWith('/icons/')) event.respondWith(caches.match(request).then(cached => cached ?? fetch(request).then(async response => {
-    if (response.ok) { const copy = response.clone(); await caches.open(CACHE).then(cache => cache.put(request, copy)); }
-    return response;
-  })));
+  if (url.pathname.startsWith('/assets/') || url.pathname === '/manifest.webmanifest' || url.pathname.startsWith('/icons/')) {
+    event.respondWith(fetch(request).then(async response => {
+      if (response.ok) { const copy = response.clone(); await caches.open(CACHE).then(cache => cache.put(request, copy)); }
+      return response;
+    }).catch(async () => (await caches.match(request)) ?? Response.error()));
+  }
 });
