@@ -447,5 +447,18 @@ Entorno: Windows 11, Node 24.15.0, Docker Desktop 4.79.0 / Engine 29.5.3. Las op
 
 Advertencias: ninguna prueba falló en la última corrida de calidad.
 Fallos corregidos durante la verificación: `pid` duplicado en Nginx y build Turbopack sin resolver el alias compartido; se reemplazó la configuración Nginx y se fijó Webpack para la imagen backend.
-Omisiones: no se descargaron imágenes publicadas de Docker Hub ni se probó publicación con `DOCKERHUB_TOKEN`.
-Límites: no se validó en TrueNAS SCALE 25.10.2.1, no se cambió MongoDB productivo ni se probó login real Keycloak, certificado Tunnel/Traefik, rollback manual o el flujo completo de producción.
+
+### Verificación operativa posterior — 2026-11-28
+
+El operador confirmó esta verificación manual sobre el entorno TrueNAS real. Los valores secretos, URIs, JWT y secretos de clientes no se registran aquí.
+
+| Capa | Evidencia operativa | Resultado confirmado |
+| --- | --- | --- |
+| GitHub Actions y Docker Hub | Un pull request ejecutó `checks` y omitió `publish`; después de integrar a `main`, el workflow completó `checks` y `publish`. | Las tres imágenes públicas (`invoices-frontend`, `invoices-backend`, `invoices-workers`) se publicaron con tag SHA inmutable y se descargaron anónimamente desde TrueNAS. GitHub Actions no contactó la API de TrueNAS. |
+| Custom App y redes | La Custom App se actualizó manualmente con los tags SHA en Apps → Custom App/YAML. Los cinco contenedores de Invoices quedaron sanos y unidos a `traefik_net` y a la red privada de la App. | Frontend es el único router Traefik público para `invoice.oarg.casa`; backend, workers y MongoDB no exponen puertos públicos. |
+| MongoDB | Se comprobó autenticación, el replica set `invoices-rs` con miembro `PRIMARY`, y el usuario de aplicación `invoicesApp` limitado a `invoices_app`. El operador confirmó respaldo recuperable y operaciones transaccionales antes de habilitar escrituras. | Backend y workers se conectan con URI suministrada por archivo a través de `traefik_net`; el puerto MongoDB no queda publicado en el host. El replica set de un solo miembro no ofrece alta disponibilidad. |
+| Keycloak | Se configuró el realm `invoices`, cliente público `invoices-web`, cliente confidencial de lectura de directorio y sus permisos mínimos. | Inicio de sesión real, retorno a la aplicación y validación de JWT funcionaron con issuer público `https://auth.oarg.casa/realms/invoices`; el backend usa las rutas privadas configuradas para JWKS/directorio sin modificar ese issuer. |
+| Borde y cabeceras | Cloudflare Tunnel enruta `invoice.oarg.casa` a Traefik y este al frontend. Se verificó HTTPS, CSP, `/api` por el proxy de mismo origen, login y navegación. | La WebApp carga y autentica desde la ruta pública sin exponer API, MongoDB ni administración de Keycloak. |
+| Actualización y rollback | Se realizó una actualización manual de prueba con tags inmutables; el procedimiento de restaurar el YAML/tag anterior quedó documentado en `docs/production-runbook.md`. | La liberación sigue siendo una acción manual revisada por operador; no existen credenciales administrativas de TrueNAS en GitHub. |
+
+Límites operativos vigentes: RPO, RTO, destino y retención de respaldos, y el proveedor de monitorización siguen siendo decisiones de infraestructura. No son valores que deba inventar esta propuesta.
