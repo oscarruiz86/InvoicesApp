@@ -3,7 +3,6 @@ import type { QrCameraSession, QrDecoder } from '../application/qr-decoder';
 
 const maxImageBytes = 5 * 1024 * 1024;
 const maxImagePixels = 20_000_000;
-let qrWorkerReady: Promise<void> | undefined;
 
 function withinTimeout<T>(promise: Promise<T>): Promise<T> {
   return new Promise<T>((resolve, reject) => {
@@ -33,17 +32,11 @@ export function createQrScannerAdapter(): QrDecoder {
   return {
     async preload() {
       if (import.meta.env.PROD) await ensureOfflineShellControl();
-      qrWorkerReady ??= (async () => {
-        const canvas = document.createElement('canvas');
-        canvas.width = 1;
-        canvas.height = 1;
-        try { await QrScanner.scanImage(canvas, { returnDetailedScanResult: true }); }
-        catch (error) {
-          if ((error instanceof Error && error.message === QrScanner.NO_QR_CODE_FOUND) || error === QrScanner.NO_QR_CODE_FOUND) return;
-          throw new Error('QR_WORKER_UNAVAILABLE', { cause: error });
-        }
-      })().catch(error => { qrWorkerReady = undefined; throw error; });
-      await qrWorkerReady;
+      // Do not instantiate the QR worker while preparing offline access. On some
+      // mobile Chromium variants this speculative worker can fail even though the
+      // service worker and IndexedDB are available. That must not discard an
+      // otherwise valid offline credential; the scanner is initialized lazily
+      // when the user actually starts a QR capture.
     },
     async openCamera(video, onResult, onError): Promise<QrCameraSession> {
       const scanner = new QrScanner(video, result => onResult(result.data), {
