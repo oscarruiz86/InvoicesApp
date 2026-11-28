@@ -3,25 +3,46 @@ import type { QrCameraSession, QrDecoder } from '../application/qr-decoder';
 
 const maxImageBytes = 5 * 1024 * 1024;
 const maxImagePixels = 20_000_000;
-let qrWorkerReady: Promise<void> | undefined;
+
+function traceOfflineShell(event: string, details: Record<string, unknown> = {}): void {
+  console.info(`[offline-shell] ${event}`, details);
+}
 
 function withinTimeout<T>(promise: Promise<T>): Promise<T> {
   return new Promise<T>((resolve, reject) => {
-    const timeout = window.setTimeout(() => reject(new Error('OFFLINE_SHELL_UNAVAILABLE')), 5000);
+    const timeout = window.setTimeout(() => {
+      traceOfflineShell('timeout', { timeoutMs: 5000 });
+      reject(new Error('OFFLINE_SHELL_UNAVAILABLE'));
+    }, 5000);
     promise.then(value => { window.clearTimeout(timeout); resolve(value); }, error => { window.clearTimeout(timeout); reject(error); });
   });
 }
 
 async function ensureOfflineShellControl(): Promise<void> {
-  if (!('serviceWorker' in navigator)) throw new Error('OFFLINE_SHELL_UNAVAILABLE');
+  if (!('serviceWorker' in navigator)) {
+    traceOfflineShell('unsupported');
+    throw new Error('OFFLINE_SHELL_UNAVAILABLE');
+  }
+  traceOfflineShell('registration.waiting');
   const registration = await withinTimeout(navigator.serviceWorker.ready);
+  traceOfflineShell('registration.ready', { hasActiveWorker: Boolean(registration.active), hasController: Boolean(navigator.serviceWorker.controller) });
   if (!registration.active) throw new Error('OFFLINE_SHELL_UNAVAILABLE');
-  if (navigator.serviceWorker.controller) return;
+  if (navigator.serviceWorker.controller) {
+    traceOfflineShell('controller.available');
+    return;
+  }
+  traceOfflineShell('controller.waiting');
   await new Promise<void>((resolve, reject) => {
     function finish(error?: Error) {
       window.clearTimeout(timeout);
       navigator.serviceWorker.removeEventListener('controllerchange', onControllerChange);
-      if (error) reject(error); else resolve();
+      if (error) {
+        traceOfflineShell('controller.unavailable', { code: error.message });
+        reject(error);
+      } else {
+        traceOfflineShell('controller.available');
+        resolve();
+      }
     }
     function onControllerChange() { if (navigator.serviceWorker.controller) finish(); }
     const timeout = window.setTimeout(() => finish(new Error('OFFLINE_SHELL_UNAVAILABLE')), 5000);
@@ -32,18 +53,14 @@ async function ensureOfflineShellControl(): Promise<void> {
 export function createQrScannerAdapter(): QrDecoder {
   return {
     async preload() {
+      traceOfflineShell('preload.started', { production: import.meta.env.PROD });
       if (import.meta.env.PROD) await ensureOfflineShellControl();
-      qrWorkerReady ??= (async () => {
-        const canvas = document.createElement('canvas');
-        canvas.width = 1;
-        canvas.height = 1;
-        try { await QrScanner.scanImage(canvas, { returnDetailedScanResult: true }); }
-        catch (error) {
-          if ((error instanceof Error && error.message === QrScanner.NO_QR_CODE_FOUND) || error === QrScanner.NO_QR_CODE_FOUND) return;
-          throw new Error('QR_WORKER_UNAVAILABLE', { cause: error });
-        }
-      })().catch(error => { qrWorkerReady = undefined; throw error; });
-      await qrWorkerReady;
+      // Do not instantiate the QR worker while preparing offline access. On some
+      // mobile Chromium variants this speculative worker can fail even though the
+      // service worker and IndexedDB are available. That must not discard an
+      // otherwise valid offline credential; the scanner is initialized lazily
+      // when the user actually starts a QR capture.
+      traceOfflineShell('preload.ready');
     },
     async openCamera(video, onResult, onError): Promise<QrCameraSession> {
       const scanner = new QrScanner(video, result => onResult(result.data), {
