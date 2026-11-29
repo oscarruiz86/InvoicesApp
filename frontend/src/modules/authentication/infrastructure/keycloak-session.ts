@@ -32,6 +32,15 @@ function takeLoginReturnPath(): SessionSnapshot['returnPath'] {
   } catch { return undefined; }
 }
 
+function isDefinitiveRefreshRejection(error: unknown): boolean {
+  if (!error || typeof error !== 'object' || !('response' in error)) return false;
+  const response = error.response;
+  // keycloak-js 26.2.5 clears its tokens only for a 400 refresh response
+  // (invalid_grant and equivalent definitive refresh-token rejections).
+  // Other HTTP failures are not proof that the SSO session ended.
+  return Boolean(response && typeof response === 'object' && 'status' in response && response.status === 400);
+}
+
 
 export function createKeycloakSession(configuration: OidcConfiguration | null, options: {
   factory?: () => OidcClient;
@@ -157,28 +166,32 @@ export function createKeycloakSession(configuration: OidcConfiguration | null, o
       const instance = client;
       if (!instance || !['authenticated', 'refreshing'].includes(snapshot.status)) throw new ApplicationError('UNAUTHENTICATED');
       if (refresh) return refresh;
-      if (!instance.isTokenExpired(30) && instance.token) return instance.token;
+      if (!instance.isTokenExpired(30) && instance.token) {
+        if (snapshot.status === 'refreshing' || snapshot.error === 'SESSION_UNAVAILABLE') publish({ status: 'authenticated', credentialRevision: ++credentialRevision });
+        return instance.token;
+      }
       const epoch = generation;
-      publish({ status: 'refreshing' });
-      const operation = instance.updateToken(30);
+      const operation = Promise.resolve().then(() => instance.updateToken(30));
       void operation.then(() => { if (epoch !== generation) clear(instance); }, () => {});
-      refresh = (async () => {
+      const renewal = Promise.resolve().then(async () => {
         try {
           await bounded(operation);
           if (epoch !== generation || !instance.token) throw new ApplicationError('UNAUTHENTICATED');
           publish({ status: 'authenticated', credentialRevision: ++credentialRevision });
           return instance.token;
-        } catch {
-          if (epoch === generation && typeof navigator !== 'undefined' && !navigator.onLine) {
-            // A failed refresh while disconnected does not prove that the identity session expired.
-            // Keep pending offline work intact; the shell will request a normal reauthentication online.
-            throw new ApplicationError('NETWORK');
+        } catch (error) {
+          if (epoch !== generation) throw new ApplicationError('UNAUTHENTICATED');
+          if (epoch === generation && (isDefinitiveRefreshRejection(error) || !instance.refreshToken)) {
+            discard('SESSION_EXPIRED');
+            throw new ApplicationError('UNAUTHENTICATED');
           }
-          if (epoch === generation) discard('SESSION_EXPIRED');
-          throw new ApplicationError('UNAUTHENTICATED');
-        } finally { if (epoch === generation) refresh = undefined; }
-      })();
-      return refresh;
+          if (epoch === generation) publish({ status: 'refreshing', error: 'SESSION_UNAVAILABLE' });
+          throw new ApplicationError(error instanceof Error && error.message === 'OIDC_TIMEOUT' ? 'TIMEOUT' : 'NETWORK');
+        } finally { if (refresh === renewal) refresh = undefined; }
+      });
+      refresh = renewal;
+      publish({ status: 'refreshing' });
+      return renewal;
     },
     invalidate() { discard('SESSION_EXPIRED'); },
     async logout() {

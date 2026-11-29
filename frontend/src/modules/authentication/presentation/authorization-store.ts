@@ -80,10 +80,13 @@ export function createAuthorizationStore(read: ReadPermissions, session: Session
     previous = snapshot;
     if (snapshot.status !== 'authenticated' && snapshot.status !== 'refreshing') store.getState().invalidate();
     else if (changed && snapshot.status === 'authenticated') {
-      // A fresh credential revision must supersede any permission request sent
-      // with the previous token while the authorized same-scope screen remains visible.
-      active?.abort(); active = undefined;
-      queueMicrotask(() => { if (!disposed && session.snapshot().status === 'authenticated') void store.getState().refresh(); });
+      // If the active permissions read caused the token renewal, it is already
+      // waiting for that fresh token. Aborting it here would start another read,
+      // whose token check can renew again when the provider TTL is close to the
+      // 30-second threshold, producing a permissions/refresh recursion.
+      if (!active || active.signal.aborted) {
+        queueMicrotask(() => { if (!disposed && session.snapshot().status === 'authenticated') void store.getState().refresh(); });
+      }
     }
     if (!['authenticated', 'refreshing'].includes(snapshot.status)) store.setState({ scope: { ...selfScope } });
   });
