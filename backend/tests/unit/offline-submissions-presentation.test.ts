@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { submissionResponse } from '@/modules/invoice-sync/presentation/submissions';
+import { OfflineSubmissionError } from '@/modules/invoice-sync/application/submissions';
 
 const actor = { subject: 'driver-1', roles: ['DRIVER'] } as never;
 const query = `scope=organization&thirdPartyId=${'b'.repeat(24)}`;
@@ -33,5 +34,27 @@ describe('offline submission presentation validation', () => {
     expect(response.status).toBe(400);
     expect(await response.json()).toEqual({ error: { code: 'INVALID_REQUEST', message: 'Revisa el contenido del código QR.', fields: ['qrContent'] } });
     expect((submissions as { submit: ReturnType<typeof vi.fn> }).submit).not.toHaveBeenCalled();
+  });
+
+  it('returns a safe retryable message and diagnostic reference for temporary storage failures', async () => {
+    const reference = 'b6b11029-b1a4-4d28-8457-727f9b430707';
+    const submissions = { submit: vi.fn(async () => { throw new OfflineSubmissionError('SUBMISSION_STORAGE_UNAVAILABLE', reference); }) } as never;
+    const response = await submissionResponse(submissions, {} as never, actor,
+      post({ origin: 'QR', assignmentId: 'c'.repeat(24), vehicleId: 'd'.repeat(24), qrContent: 'valid raw QR payload' }));
+
+    expect(response.status).toBe(503);
+    expect(await response.json()).toEqual({ error: { code: 'SUBMISSION_STORAGE_UNAVAILABLE', message: 'No se pudo guardar o confirmar la factura. Se conserva para reintento.',
+      retryable: true, reference } });
+  });
+
+  it('distinguishes unexpected processing errors from storage errors', async () => {
+    const reference = '8a7b4c4b-1bf6-45e8-a857-822dbcf63241';
+    const submissions = { submit: vi.fn(async () => { throw new OfflineSubmissionError('SUBMISSION_PROCESSING_UNAVAILABLE', reference); }) } as never;
+    const response = await submissionResponse(submissions, {} as never, actor,
+      post({ origin: 'QR', assignmentId: 'c'.repeat(24), vehicleId: 'd'.repeat(24), qrContent: 'valid raw QR payload' }));
+
+    expect(response.status).toBe(503);
+    expect(await response.json()).toEqual({ error: { code: 'SUBMISSION_PROCESSING_UNAVAILABLE',
+      message: 'Ocurrió un problema interno al procesar la factura. Se conserva para reintento.', retryable: true, reference } });
   });
 });

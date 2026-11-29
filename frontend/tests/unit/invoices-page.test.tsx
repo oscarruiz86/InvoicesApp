@@ -160,6 +160,20 @@ describe('invoices page', () => {
     expect(within(modal).queryByText(record.assignmentId)).not.toBeInTheDocument();
     expect(within(modal).queryByText(record.vehicleId)).not.toBeInTheDocument();
   });
+  it('offers one batch action and names the record actually marked as sending', async () => {
+    const deps = setup(['invoices:read', 'invoices:create']);
+    const retryable = { id: 'local-manual', subject: 'driver-1', thirdPartyId: scope.thirdPartyId!, origin: 'MANUAL' as const,
+      assignmentId: record.assignmentId, vehicleId: record.vehicleId, payload: { invoiceNumber: 'Ttttt' },
+      status: 'RETRYABLE_FAILURE' as const, createdAt: '2026-11-20T12:00:00.000Z', idempotencyKey: 'manual-key' };
+    const sending = { ...retryable, id: 'local-qr', origin: 'QR' as const, payload: { qrContent }, status: 'SENDING' as const, idempotencyKey: 'qr-key' };
+    vi.mocked(deps.offlineQueue.list).mockResolvedValue([retryable, sending]);
+    renderPage(deps);
+
+    await userEvent.click(await screen.findByRole('tab', { name: 'Pendientes (2)' }));
+    expect(await screen.findByRole('button', { name: 'Sincronizando pendientes…' })).toBeDisabled();
+    expect(screen.getByText('Procesando Factura QR…')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Reintentar' })).not.toBeInTheDocument();
+  });
   it('hides the offline hint for administrators and opens existing conflicts in a modal', async () => {
     const deps = setup(['invoices:read', 'invoices:update'], ['THIRD_PARTY_ADMIN']);
     const emptyQueue = renderPage(deps);

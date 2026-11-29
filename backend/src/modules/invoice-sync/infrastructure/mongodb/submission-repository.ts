@@ -22,7 +22,7 @@ function decode(row: Row): InvoiceSubmission {
       version: Number(row.version), updatedAt: row.updatedAt, expiresAt: row.expiresAt instanceof Date ? row.expiresAt : null,
       resultInvoiceId: typeof row.resultInvoiceId === 'string' ? row.resultInvoiceId : null,
       resolutionReason: typeof row.resolutionReason === 'string' ? row.resolutionReason : null });
-  } catch { throw new Error('SUBMISSION_STORAGE_UNAVAILABLE'); }
+  } catch (error) { throw new Error('SUBMISSION_STORAGE_UNAVAILABLE', { cause: error }); }
 }
 
 export function createMongoInvoiceSubmissionRepository(connect: () => Promise<Connection>, auditFactory: (connection: Connection, session: ClientSession) => AuditWriter) {
@@ -55,7 +55,7 @@ export function createMongoInvoiceSubmissionRepository(connect: () => Promise<Co
           if (existing && existing.requestHash === submission.requestHash) return decode(existing as Row);
           throw new Error('IDEMPOTENCY_CONFLICT');
         }
-        throw new Error('SUBMISSION_STORAGE_UNAVAILABLE');
+        throw new Error('SUBMISSION_STORAGE_UNAVAILABLE', { cause: error });
       }
     },
     async find(input: { readonly id: string; readonly thirdPartyId: string; readonly ownerSubject?: string }): Promise<InvoiceSubmission | null> {
@@ -136,7 +136,7 @@ export function createMongoInvoiceSubmissionRepository(connect: () => Promise<Co
       if (!/^[a-f0-9]{24}$/.test(input.submissionId) || !/^[a-f0-9]{24}$/.test(input.thirdPartyId) || !input.ownerSubject
         || !Number.isFinite(input.now.getTime())) throw new Error('INVALID_REQUEST');
       try { await (await database()).imageCleanup.updateOne({ submissionId: input.submissionId }, { $setOnInsert: { ...input } }, { upsert: true }); }
-      catch { throw new Error('SUBMISSION_STORAGE_UNAVAILABLE'); }
+      catch (error) { throw new Error('SUBMISSION_STORAGE_UNAVAILABLE', { cause: error }); }
     },
     async resolve(input: { readonly current: InvoiceSubmission; readonly expectedVersion: number; readonly action: 'LINK_DUPLICATE' | 'APPROVE_CLOSED_ASSIGNMENT' | 'REJECT';
       readonly actorSubject: string; readonly reason: string; readonly now: Date; readonly resultInvoiceId?: string }) {

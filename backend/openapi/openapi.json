@@ -11660,7 +11660,7 @@
             }
           },
           "503": {
-            "description": "Fallo temporal; conserva el envío y reintenta con la misma clave",
+            "description": "Fallo temporal de almacenamiento, autorización o procesamiento; devuelve código estable, retryable y una referencia opaca de diagnóstico, conserva el envío y reintenta con la misma clave",
             "content": {
               "application/json": {
                 "schema": {
@@ -12481,6 +12481,15 @@
                   "type": "string"
                 },
                 "description": "Campos permitidos con errores de validación; no incluye valores enviados ni detalles internos."
+              },
+              "reference": {
+                "type": "string",
+                "format": "uuid",
+                "description": "Referencia opaca para localizar el diagnóstico interno de un fallo temporal."
+              },
+              "retryable": {
+                "type": "boolean",
+                "description": "Indica si el envío se conserva y puede reintentarse con la misma clave idempotente."
               }
             }
           }

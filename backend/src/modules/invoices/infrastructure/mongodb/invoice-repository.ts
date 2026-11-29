@@ -21,7 +21,8 @@ type Row = Record<string, unknown>;
 export class InvoiceRepositoryError extends Error {
   constructor(readonly code: 'INVALID_REQUEST' | 'RESOURCE_NOT_FOUND' | 'INVOICE_VERSION_CONFLICT' | 'INVOICE_DUPLICATE'
     | 'IDEMPOTENCY_CONFLICT' | 'INVOICE_MIGRATION_REQUIRED' | 'INVOICE_STORAGE_UNAVAILABLE' | 'INVOICE_AUDIT_UNAVAILABLE' | 'CONFIGURATION_ERROR'
-    | 'ASSIGNMENT_NOT_ELIGIBLE' | 'ASSIGNMENT_EVIDENCE_UNAVAILABLE' | 'AUTHORIZATION_UNAVAILABLE' | 'EDIT_POLICY_UNAVAILABLE' | 'EDIT_WINDOW_CLOSED' | 'FORBIDDEN') { super(code); }
+    | 'ASSIGNMENT_NOT_ELIGIBLE' | 'ASSIGNMENT_EVIDENCE_UNAVAILABLE' | 'AUTHORIZATION_UNAVAILABLE' | 'EDIT_POLICY_UNAVAILABLE' | 'EDIT_WINDOW_CLOSED' | 'FORBIDDEN',
+    options?: { readonly cause?: unknown }) { super(code, options); }
 }
 
 export interface InvoiceTransactionPorts {
@@ -102,7 +103,7 @@ function mapError(error: unknown): never {
     throw new InvoiceRepositoryError('IDEMPOTENCY_CONFLICT');
   }
   if (error instanceof Error && error.message === 'INVOICE_AUDIT_UNAVAILABLE') throw new InvoiceRepositoryError('INVOICE_AUDIT_UNAVAILABLE');
-  throw new InvoiceRepositoryError('INVOICE_STORAGE_UNAVAILABLE');
+  throw new InvoiceRepositoryError('INVOICE_STORAGE_UNAVAILABLE', { cause: error });
 }
 
 async function requireTransactions(connection: Connection): Promise<void> {
@@ -110,7 +111,7 @@ async function requireTransactions(connection: Connection): Promise<void> {
     if (!connection.db) throw new Error();
     const hello = await connection.db.admin().command({ hello: 1 });
     if ((!hello.setName && hello.msg !== 'isdbgrid') || hello.isWritablePrimary !== true) throw new Error();
-  } catch { throw new InvoiceRepositoryError('INVOICE_STORAGE_UNAVAILABLE'); }
+  } catch (error) { throw new InvoiceRepositoryError('INVOICE_STORAGE_UNAVAILABLE', { cause: error }); }
 }
 
 const initialized = new WeakMap<Connection, Promise<void>>();

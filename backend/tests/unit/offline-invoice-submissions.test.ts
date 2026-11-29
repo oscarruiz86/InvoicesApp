@@ -6,6 +6,7 @@ import type { createInvoices } from '@/modules/invoices/application/invoices';
 import type { createSubmissionImageStorage } from '@/modules/invoice-sync/infrastructure/submission-image-storage';
 import type { createMongoInvoiceSyncFactsReader } from '@/modules/invoice-sync/infrastructure/mongodb/sync-facts';
 import type { InvoiceAuthorizationPort, InvoiceImageInput } from '@/modules/invoices/application/invoice-ports';
+import { parseInvoiceQr } from '@/modules/invoices/domain/invoice-qr';
 
 const id = (digit: string) => digit.repeat(24);
 const actor = { subject: 'driver-subject', username: null, name: null, email: null, roles: ['DRIVER'] as const, permissions: [] };
@@ -27,7 +28,7 @@ function submission(status: InvoiceSubmission['status'] = 'PENDING', causes: rea
 }
 
 function setup(input: { readonly assignmentStatus?: 'ACTIVE' | 'CLOSED' | 'MISSING'; readonly duplicateCauses?: readonly ('BUSINESS_DUPLICATE' | 'CUFE_DUPLICATE' | 'ASSIGNMENT_CLOSED')[];
-  readonly roles?: readonly string[]; readonly existing?: InvoiceSubmission; readonly createError?: Error }) {
+  readonly roles?: readonly string[]; readonly existing?: InvoiceSubmission; readonly createError?: Error; readonly stageError?: Error }) {
   let current = input.existing ?? null;
   const auth = { authorize: vi.fn(async () => ({ roles: input.roles ?? ['DRIVER'], policyVersion: '1', contextRevision: '1' })) } as unknown as InvoiceAuthorizationPort;
   const repository = {
@@ -65,15 +66,17 @@ function setup(input: { readonly assignmentStatus?: 'ACTIVE' | 'CLOSED' | 'MISSI
       current = transitionInvoiceSubmission({ current, expectedVersion: exception.expectedVersion, status: 'SYNCHRONIZED', resultInvoiceId: id('9'),
         resolutionReason: exception.reason, now }); return { id: id('9') };
     }) } as unknown as ReturnType<typeof createInvoices>;
-  const images = { stage: vi.fn(async () => reference), read: vi.fn(async () => image), remove: vi.fn(async () => {}) } as unknown as ReturnType<typeof createSubmissionImageStorage>;
+  const images = { stage: vi.fn(async () => { if (input.stageError) throw input.stageError; return reference; }), read: vi.fn(async () => image),
+    remove: vi.fn(async () => {}) } as unknown as ReturnType<typeof createSubmissionImageStorage>;
   const syncFacts = { assignment: vi.fn(async () => input.assignmentStatus === 'MISSING' ? { status: 'MISSING' as const }
     : { status: input.assignmentStatus ?? 'ACTIVE', facts }),
     historyAssignments: vi.fn(async () => [{ assignmentId: id('c'), driverName: 'Ana conductora', vehiclePlate: 'ABC123' }]),
     duplicates: vi.fn(async () => ({ causes: input.duplicateCauses ?? [], candidates: [] })),
     candidates: vi.fn(async () => [{ id: id('9'), invoiceDate: '2026-11-20', invoiceNumber: 'F-1', issuerNit: '900111222', cause: 'BUSINESS_DUPLICATE' as const }]) } as unknown as ReturnType<typeof createMongoInvoiceSyncFactsReader>;
+  const diagnostics = { error: vi.fn() };
   const service = createOfflineInvoiceSubmissions({ repository, invoices, authorization: auth, images, facts: syncFacts,
-    clock: { now: () => now }, ids: { next: () => id('a') } });
-  return { service, repository, invoices, images, syncFacts, auth, current: () => current };
+    clock: { now: () => now }, ids: { next: () => id('a') }, diagnostics });
+  return { service, repository, invoices, images, syncFacts, auth, diagnostics, current: () => current };
 }
 
 describe('offline invoice submission intake', () => {
@@ -82,6 +85,46 @@ describe('offline invoice submission intake', () => {
     const result = await setupValue.service.submit(actor, { thirdPartyId: id('b'), origin: 'MANUAL', assignmentId: id('c'), vehicleId: id('d'), payload, image, idempotencyKey: 'offline-key-1' });
     expect(result).toMatchObject({ status: 'SYNCHRONIZED', resultInvoiceId: id('9') });
     expect(setupValue.invoices.createFromOfflineSubmission).toHaveBeenCalledWith(actor, expect.objectContaining({ ...payload, idempotencyKey: 'offline-key-1' }), { id: id('a'), expectedVersion: 1 });
+  });
+
+  it('preserves the pending identity and returns a diagnostic reference when invoice persistence fails', async () => {
+    const setupValue = setup({ createError: Object.assign(new Error('private backend detail'), { code: 'INVOICE_STORAGE_UNAVAILABLE' }) });
+    let failure: unknown;
+    try {
+      await setupValue.service.submit(actor, { thirdPartyId: id('b'), origin: 'MANUAL', assignmentId: id('c'), vehicleId: id('d'), payload, image, idempotencyKey: 'offline-key-1' });
+    } catch (error) { failure = error; }
+
+    expect(failure).toMatchObject({ code: 'SUBMISSION_STORAGE_UNAVAILABLE', reference: expect.stringMatching(/^[0-9a-f-]{36}$/) });
+    expect(setupValue.current()).toMatchObject({ status: 'PENDING', idempotencyKey: 'offline-key-1' });
+    expect(setupValue.diagnostics.error).toHaveBeenCalledWith(expect.objectContaining({ stage: 'invoice_persist', origin: 'MANUAL', errorCode: 'INVOICE_STORAGE_UNAVAILABLE' }));
+    expect(JSON.stringify(setupValue.diagnostics.error.mock.calls)).not.toContain('private backend detail');
+    expect(JSON.stringify(setupValue.diagnostics.error.mock.calls)).not.toContain('900111222');
+  });
+
+  it('identifies a QR image staging failure without logging its QR payload', async () => {
+    const setupValue = setup({ stageError: Object.assign(new Error('private image provider detail'), { code: 'E_IMAGE_WRITE' }) });
+    let failure: unknown;
+    try {
+      await setupValue.service.submit(actor, { thirdPartyId: id('b'), origin: 'QR', assignmentId: id('c'), vehicleId: id('d'),
+        payload: { qrContent: 'private raw QR value' }, image, idempotencyKey: 'offline-qr-key' });
+    } catch (error) { failure = error; }
+
+    expect(failure).toMatchObject({ code: 'SUBMISSION_STORAGE_UNAVAILABLE', reference: expect.stringMatching(/^[0-9a-f-]{36}$/) });
+    expect(setupValue.diagnostics.error).toHaveBeenCalledWith(expect.objectContaining({ stage: 'image_stage', origin: 'QR', errorCode: 'E_IMAGE_WRITE' }));
+    expect(JSON.stringify(setupValue.diagnostics.error.mock.calls)).not.toContain('private raw QR value');
+    expect(JSON.stringify(setupValue.diagnostics.error.mock.calls)).not.toContain('private image provider detail');
+  });
+
+  it('classifies an unexpected invoice processing failure separately from storage', async () => {
+    const setupValue = setup({ createError: Object.assign(new Error('private provider failure'), { code: 'E_PROVIDER_FAILURE' }) });
+    let failure: unknown;
+    try {
+      await setupValue.service.submit(actor, { thirdPartyId: id('b'), origin: 'MANUAL', assignmentId: id('c'), vehicleId: id('d'), payload, image, idempotencyKey: 'offline-provider-key' });
+    } catch (error) { failure = error; }
+
+    expect(failure).toMatchObject({ code: 'SUBMISSION_PROCESSING_UNAVAILABLE', reference: expect.stringMatching(/^[0-9a-f-]{36}$/) });
+    expect(setupValue.diagnostics.error).toHaveBeenCalledWith(expect.objectContaining({ stage: 'invoice_persist', errorCode: 'E_PROVIDER_FAILURE' }));
+    expect(JSON.stringify(setupValue.diagnostics.error.mock.calls)).not.toContain('private provider failure');
   });
 
   it('requires correction for an invalid server-parsed QR and never validates it locally', async () => {
@@ -127,6 +170,21 @@ describe('offline invoice submission intake', () => {
     const result = await setupValue.service.submit(actor, { thirdPartyId: id('b'), origin: 'MANUAL', assignmentId: id('c'), vehicleId: id('d'), payload, image, idempotencyKey: 'offline-key-1' });
     expect(result.status).toBe('SYNCHRONIZED');
     expect(vi.mocked(setupValue.invoices.createFromOfflineSubmission).mock.calls.map(call => call[1].idempotencyKey)).toEqual(['offline-key-1', 'offline-key-1']);
+  });
+
+  it('retries a valid QR submission with the same identity after an uncertain response', async () => {
+    const cufe = 'a'.repeat(96);
+    const qrContent = `NumFac=QR-1;FecFac=2026-11-20;HorFac=12:30:00-05:00;NitFac=900111222;DocAdq=900333444;ValFac=100.00;ValIva=19.00;ValOtroIm=0.00;ValTolFac=119.00;CUFE=${cufe}`;
+    const setupValue = setup({});
+    vi.mocked(setupValue.invoices.previewQr).mockResolvedValue(parseInvoiceQr(qrContent) as never);
+    vi.mocked(setupValue.invoices.createQrFromOfflineSubmission).mockRejectedValueOnce(Object.assign(new Error('temporary'), { code: 'AUTHORIZATION_UNAVAILABLE' }));
+    const command = { thirdPartyId: id('b'), origin: 'QR' as const, assignmentId: id('c'), vehicleId: id('d'), payload: { qrContent }, idempotencyKey: 'offline-qr-stable-key' };
+    await expect(setupValue.service.submit(actor, command)).rejects.toMatchObject({ code: 'AUTHORIZATION_UNAVAILABLE' });
+    expect(setupValue.current()).toMatchObject({ status: 'PENDING', origin: 'QR', idempotencyKey: command.idempotencyKey });
+
+    await expect(setupValue.service.submit(actor, command)).resolves.toMatchObject({ status: 'SYNCHRONIZED', resultInvoiceId: id('9') });
+    expect(vi.mocked(setupValue.invoices.createQrFromOfflineSubmission).mock.calls.map(call => call[1].idempotencyKey))
+      .toEqual([command.idempotencyKey, command.idempotencyKey]);
   });
 
   it('allows a DRIVER to read only an owned submission and denies other roles', async () => {
