@@ -12,6 +12,7 @@ const authenticationMessages = {
   CONFIGURATION: 'La autenticación no está configurada. Revisa las variables OIDC públicas.',
   AUTHENTICATION: 'No se pudo iniciar sesión. Puedes intentarlo nuevamente.',
   SESSION_EXPIRED: 'La sesión terminó. Vuelve a iniciar sesión.',
+  SESSION_UNAVAILABLE: 'No se pudo verificar la sesión por un problema temporal de conexión. Reintenta cuando la conexión esté disponible.',
   LOGOUT_UNCONFIRMED: 'La sesión local está cerrada. No se pudo confirmar el cierre en Keycloak.',
 };
 
@@ -20,7 +21,7 @@ export function SessionFeedback({ store }: { store: AuthenticationStore }) {
   if (state.error) return <Stack spacing={2}>
     <Typography component="h1" variant="h4">{state.error === 'SESSION_EXPIRED' ? 'Sesión expirada' : state.error === 'LOGOUT_UNCONFIRMED' ? 'No se pudo cerrar la sesión' : 'No se pudo iniciar sesión'}</Typography>
     <Alert severity="error">{authenticationMessages[state.error]}</Alert>
-    {state.error !== 'CONFIGURATION' && <Button onClick={() => void (state.error === 'LOGOUT_UNCONFIRMED' ? state.logout() : state.login(state.returnPath))}>{state.error === 'LOGOUT_UNCONFIRMED' ? 'Reintentar cierre remoto' : 'Volver a iniciar sesión'}</Button>}
+    {state.error !== 'CONFIGURATION' && <Button onClick={() => void (state.error === 'LOGOUT_UNCONFIRMED' ? state.logout() : state.error === 'SESSION_UNAVAILABLE' ? state.loadUser() : state.login(state.returnPath))}>{state.error === 'LOGOUT_UNCONFIRMED' ? 'Reintentar cierre remoto' : state.error === 'SESSION_UNAVAILABLE' ? 'Reintentar verificación' : 'Volver a iniciar sesión'}</Button>}
   </Stack>;
   return <Stack spacing={2}><Typography component="h1" variant="h4">{state.status === 'signingOut' ? 'Cerrando sesión' : 'Verificando sesión'}</Typography><Stack direction="row" spacing={2} sx={{ alignItems: 'center' }}><CircularProgress size={24} aria-label="Verificando sesión" /><Typography>{state.status === 'signingOut' ? 'Cerrando sesión…' : 'Verificando sesión…'}</Typography></Stack></Stack>;
 }
@@ -29,6 +30,7 @@ export function AuthenticationActions({ store, authorization }: { store: Authent
   const state = useStore(store);
   const location = useLocation();
   void authorization;
+  if (state.error === 'SESSION_UNAVAILABLE') return <Alert severity="warning" role="status" action={<Button color="inherit" size="small" onClick={() => void state.loadUser()}>Reintentar</Button>}>{authenticationMessages.SESSION_UNAVAILABLE}</Alert>;
   return state.error && location.pathname === '/' ? <Stack spacing={2} sx={{ mb: 4 }}><SessionFeedback store={store} /></Stack> : null;
 }
 

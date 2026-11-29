@@ -132,15 +132,15 @@ La WebApp MUST mantener Access Token, Refresh Token e ID Token solo en memoria d
 - **AND** los parámetros de respuesta OIDC desaparecen de la URL tras procesarlos
 
 ### Requirement: Renovación acotada y concurrente
-La WebApp MUST renovar antes de usar un Access Token con menos de 30 segundos de vigencia y al detectar expiración, compartiendo una única renovación en curso. Si falla la renovación, MUST limpiar credenciales y perfil, impedir nuevas solicitudes protegidas y ofrecer volver a iniciar sesión. MUST descartar resultados tardíos tras logout.
+La WebApp MUST renovar antes de usar un Access Token con menos de 30 segundos de vigencia y al detectar expiración, compartiendo una única renovación en curso sin reentrada. MUST descartar resultados tardíos tras logout. Un rechazo definitivo del refresh token o un 401 protegido MUST limpiar credenciales y perfil e impedir nuevas solicitudes protegidas. Un fallo transitorio de red o timeout MUST NOT presentarse como expiración confirmada: MUST impedir uso protegido hasta verificar la sesión y ofrecer una recuperación reintentable.
 
 #### Scenario: Peticiones concurrentes cerca de expiración
-- **WHEN** varias solicitudes protegidas necesitan renovar simultáneamente
-- **THEN** esperan una sola renovación y usan el token actualizado sin enviar el vencido
+- **WHEN** varias solicitudes protegidas necesitan renovar simultáneamente, incluso cuando la notificación de estado dispara listeners sincrónicos
+- **THEN** todas esperan una única renovación y usan el token actualizado sin stack overflow ni envío del token vencido
 
 #### Scenario: Refresh rechazado o proveedor caído
-- **WHEN** Keycloak rechaza el Refresh Token o no responde dentro del límite de espera
-- **THEN** la UI abandona la sesión local y muestra recuperación explícita sin ciclos de reintento
+- **WHEN** Keycloak rechaza definitivamente el Refresh Token, una operación protegida recibe 401, o Keycloak no responde por conexión cerrada/indisponibilidad/timeout
+- **THEN** ante rechazo definitivo o 401 la aplicación limpia credenciales y perfil, bloquea solicitudes protegidas y ofrece iniciar sesión; ante fallo temporal conserva credenciales solo en memoria, no afirma que la sesión expiró, bloquea operaciones protegidas hasta comprobarla y ofrece reintentar al recuperar conexión, sin ciclos de reintento
 
 #### Scenario: Logout durante renovación
 - **WHEN** termina una renovación iniciada antes de cerrar sesión

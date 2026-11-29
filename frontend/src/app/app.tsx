@@ -47,6 +47,7 @@ import type { CatalogApi } from '@/modules/parameter-management/application/cata
 import { CatalogsPage } from '@/modules/parameter-management/presentation/catalogs-page';
 import { prepareOfflineLogout, subscribeOfflineInvoiceLifecycle, subscribeOfflineInvoiceSyncLifecycle } from './offline-invoice-lifecycle';
 import { createOfflinePreparation, type OfflinePreparationSnapshot } from '@/modules/invoices/application/offline-preparation';
+import { offlinePreparationContextKey } from './offline-preparation-context-key';
 import { InstallPwaButton } from '@/shared/components/install-pwa-button';
 import type { AuditHistoryReadPort } from '@/modules/audit/application/audit-history-api';
 import { AuditHistoryPage } from '@/modules/audit/presentation/audit-history-page';
@@ -142,11 +143,20 @@ function OfflinePreparationLifecycle({ authentication, authorization, context, i
     if (!authorization || !context || !invoices || !assignments || !offlineQueue || !publicJwks || !verifyCredential) return;
     const coordinator = createOfflinePreparation({ api: invoices, assignments, context, authorization, queue: offlineQueue, publicJwks, verifyCredential,
       loadQrDecoder: () => import('@/modules/invoices/infrastructure/qr-scanner-adapter').then(adapter => adapter.createQrScannerAdapter()) }, setSnapshot);
-    const run = () => { if (['authenticated', 'refreshing'].includes(authentication.getState().status)) void coordinator.prepare(); };
-    retry.current = run;
-    const unsubAuth = authentication.subscribe(run), unsubAuthz = authorization.subscribe(run), unsubContext = context.subscribe(run);
-    run();
-    return () => { unsubAuth(); unsubAuthz(); unsubContext(); coordinator.dispose(); };
+    let previousKey = '';
+    const reconcile = () => {
+      const key = offlinePreparationContextKey(authentication.getState(), authorization.getState(), context.getState()) ?? '';
+      if (key && key !== previousKey) { previousKey = key; void coordinator.prepare(); }
+      else if (!key && previousKey) { previousKey = ''; void coordinator.prepare(); }
+    };
+    retry.current = () => coordinator.retry();
+    const unsubAuth = authentication.subscribe(reconcile), unsubAuthz = authorization.subscribe(reconcile), unsubContext = context.subscribe(reconcile);
+    reconcile();
+    const onActivity = () => { if (navigator.onLine && document.visibilityState === 'visible') { reconcile(); void coordinator.prepare(); } };
+    const onOnline = () => { if (document.visibilityState === 'visible') { reconcile(); coordinator.retry(); } };
+    const interval = window.setInterval(onActivity, 5 * 60_000);
+    window.addEventListener('online', onOnline); window.addEventListener('focus', onActivity); document.addEventListener('visibilitychange', onActivity);
+    return () => { unsubAuth(); unsubAuthz(); unsubContext(); window.clearInterval(interval); window.removeEventListener('online', onOnline); window.removeEventListener('focus', onActivity); document.removeEventListener('visibilitychange', onActivity); coordinator.dispose(); };
   }, [assignments, authentication, authorization, context, invoices, offlineQueue, publicJwks, verifyCredential]);
   if (snapshot.state === 'idle' || !authorization?.getState().snapshot?.roles.includes('DRIVER')) return null;
   return <OfflinePreparationIndicator snapshot={snapshot} onRetry={() => retry.current()} />;
