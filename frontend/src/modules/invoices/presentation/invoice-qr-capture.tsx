@@ -169,7 +169,6 @@ export function InvoiceQrCapture({ open, api, loadDecoder, assignments, context,
     <DialogTitle id="invoice-qr-title">Registrar factura desde QR</DialogTitle>
     <DialogContent dividers sx={mobile && cameraRequested ? { display: 'flex', flexDirection: 'column', overflow: 'hidden' } : undefined}>
       <Stack spacing={2} sx={mobile && cameraRequested ? { flex: '1 1 auto', minHeight: 0, height: '100%', pt: 0 } : { pt: 1 }}>
-        {!cameraRequested && <Alert severity="info">Revisa los datos antes de confirmar. El QR no acredita autenticidad fiscal. No navegaremos a las URL que pueda contener.</Alert>}
         {error && <Alert severity="error" role="alert">{error}</Alert>}
         {!preview && <>
           {!cameraRequested && <Typography>{cameraUnavailableText} La lectura solo acepta imágenes JPEG o PNG de hasta 5 MiB y 20 megapíxeles.</Typography>}

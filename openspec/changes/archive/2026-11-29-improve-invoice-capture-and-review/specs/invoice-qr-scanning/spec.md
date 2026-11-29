@@ -44,7 +44,26 @@ En un viewport móvil, la vista de cámara QR MUST ocupar el área disponible de
 - **WHEN** la cámara móvil obtiene una lectura única
 - **THEN** se cierra la superficie de cámara, se liberan sus recursos y se presenta la revisión del contenido en el diálogo QR
 
-## ADDED Requirements
+### Requirement: Revisión protegida antes del registro
+
+La interfaz MUST analizar localmente el texto decodificado y mostrar los datos extraídos en solo lectura, sin solicitar una previsualización al servidor. Los datos MUST NOT corregirse ni completarse desde el flujo QR. El usuario MUST seleccionar una asignación propia elegible y confirmar explícitamente. La captura visual MUST NOT crear la factura por sí sola ni adjuntar automáticamente la imagen utilizada para leer.
+
+#### Scenario: Captura válida
+- **WHEN** se lee contenido válido y completo
+- **THEN** presenta los datos bloqueados, selección de vehículo/asignación y opción independiente de adjuntar imagen antes de confirmar
+
+#### Scenario: Varios códigos en la escena
+- **WHEN** hay varios códigos visibles o la lectura no corresponde a la factura deseada
+- **THEN** se pausa tras un resultado, permite rechazarlo y exige nueva captura enfocada antes de confirmar
+
+#### Scenario: Revisión local sin petición de preview
+- **WHEN** el navegador decodifica un QR de factura
+- **THEN** analiza el contenido y muestra la revisión sin llamar a `POST /api/invoices/qr/preview`
+
+#### Scenario: Revisión sin aviso informativo general
+- **WHEN** se abre la captura QR antes de leer o confirmar un código
+- **THEN** el diálogo no muestra el aviso informativo general sobre revisar los datos, autenticidad fiscal y URL
+- **AND** mantiene las instrucciones necesarias para capturar y los mensajes de error operativos
 
 ### Requirement: Selección del origen para adjunto opcional QR
 
@@ -53,6 +72,10 @@ Después de revisar una lectura QR, el adjunto opcional MUST ofrecer una acción
 #### Scenario: Elegir origen del adjunto QR en móvil
 - **WHEN** el usuario selecciona adjuntar una imagen aparte en móvil
 - **THEN** puede elegir entre tomar una foto y seleccionar un archivo antes de que la imagen quede adjunta
+
+#### Scenario: Acciones de origen alineadas en móvil
+- **WHEN** se abre la elección de cámara o archivo para un adjunto QR en un viewport móvil
+- **THEN** los botones de origen ocupan el mismo ancho disponible y quedan alineados
 
 #### Scenario: Acciones de revisión QR en móvil
 - **WHEN** se muestra el pie de revisión y confirmación QR en un viewport móvil

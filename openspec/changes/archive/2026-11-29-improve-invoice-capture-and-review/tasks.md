@@ -23,6 +23,8 @@
 - [x] 3.6 Quitar del formulario manual el aviso informativo sobre selección de asignación, mantener el selector requerido y verificar que el mensaje no aparezca al abrir el alta.
 - [ ] 3.7 Reemplazar las acciones visibles de cámara/archivo por `Adjuntar imagen`; en móvil preguntar el origen y en escritorio abrir directamente archivos, preservando inputs y validaciones existentes; pruebas unitarias pasan, falta verificación E2E responsive.
 - [ ] 3.8 Hacer que los botones del pie del formulario ocupen el ancho disponible en móvil; la verificación E2E responsive queda pendiente porque Playwright no finaliza la prueba en este entorno.
+- [x] 3.9 Alinear y ampliar a todo el ancho los botones de elección entre cámara, archivo y cancelar en el selector móvil de imagen.
+- [x] 3.10 Usar botones de ancho completo en la tarjeta móvil para consultar la factura y mostrar el chip `Editable` solo cuando permiso y elegibilidad autoricen editar.
 
 ## 4. Cámara QR y retorno al registro manual
 
@@ -34,6 +36,7 @@
 - [ ] 4.6 Ajustar la vista móvil de cámara al alto disponible, centrar un marco de lectura sobre el video y ofrecer control de linterna cuando las capacidades del dispositivo lo permitan; prueba unitaria cubre pantalla móvil, marco y control simulado, falta verificación E2E y en dispositivo físico.
 - [ ] 4.7 Aplicar al adjunto opcional de la revisión QR la acción única con elección de cámara o archivos en móvil y selector directo en escritorio; la prueba unitaria móvil pasa, falta verificación E2E responsive.
 - [ ] 4.8 Hacer que Cancelar y Confirmar registro ocupen el ancho disponible en el pie de revisión QR móvil; la verificación E2E queda pendiente porque Playwright no finaliza la prueba en este entorno.
+- [x] 4.9 Quitar el aviso informativo general del diálogo de captura QR y mantener las instrucciones, errores y reglas de seguridad aplicables.
 
 ## 5. Visor de imágenes a pantalla completa
 

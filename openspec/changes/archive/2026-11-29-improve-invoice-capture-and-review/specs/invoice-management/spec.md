@@ -22,7 +22,24 @@ El registro manual MUST presentar una única acción para adjuntar imagen. En m�
 - **WHEN** se muestra el pie del formulario manual en un viewport móvil
 - **THEN** cada botón ocupa el ancho disponible del diálogo
 
+#### Scenario: Acciones del selector de imagen en móvil
+- **WHEN** se abre la elección entre cámara y archivo desde el formulario manual en un viewport móvil
+- **THEN** los botones para tomar foto, seleccionar archivo y cancelar ocupan el mismo ancho disponible y quedan alineados
+
 ## ADDED Requirements
+
+### Requirement: Acciones de tarjeta móvil de factura
+
+Las tarjetas móviles de factura MUST ofrecer la consulta en un botón de ancho completo y MUST identificar las facturas editables mediante un distintivo visible.
+
+#### Scenario: Consultar factura desde tarjeta móvil
+- **WHEN** una factura aparece en una tarjeta para viewport móvil
+- **THEN** el botón `Consultar factura` ocupa el ancho interior disponible de la tarjeta
+
+#### Scenario: Distintivo de edición en tarjeta móvil
+- **WHEN** una factura disponible para edición se presenta en una tarjeta móvil
+- **THEN** la tarjeta muestra un distintivo `Editable` junto al número para facilitar su identificación
+- **AND** no muestra el distintivo si faltan permiso o elegibilidad para editar
 
 ### Requirement: Formulario manual sin aviso de asignación
 

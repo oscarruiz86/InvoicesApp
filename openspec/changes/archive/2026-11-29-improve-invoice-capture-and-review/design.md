@@ -59,6 +59,12 @@ La elección explícita en móvil evita que dos acciones visibles parezcan requi
 
 El pie del formulario usa botones de ancho completo en móvil para facilitar su accionamiento táctil; en escritorio conservan ancho automático.
 
+### 8. Hacer reconocibles las acciones móviles de factura
+
+En las tarjetas móviles, `Consultar factura` ocupa el ancho interior disponible. Cuando la factura tenga permiso y elegibilidad para edición, la tarjeta muestra un chip `Editable` junto al número; el distintivo reutiliza la misma regla de autorización y disponibilidad que habilita la acción de edición en escritorio. El selector móvil de origen de imagen usa botones de ancho completo sin el margen horizontal predeterminado de `DialogActions`, para mantenerlos alineados.
+
+El diálogo QR no muestra el aviso informativo general señalado; conserva las instrucciones de captura, los datos de revisión y los mensajes de error operativos. La regla de que QR no certifica autenticidad fiscal y la prohibición de navegar URL continúan documentadas y se aplican en el sistema.
+
 ### 5. Tratar la cámara QR como una sesión con generación propia
 
 La captura mantendrá una generación monotónica para la sesión de cámara, separada de las operaciones de imagen y guardado. Abrir crea una generación y controlador; detener, cerrar, volver a manual, cambiar contexto o aceptar una lectura incrementa la generación, aborta el controlador, destruye la sesión actual, desactiva tracks y pone `cameraRequested=false` y `busy=false`. Si `openCamera` resuelve tarde, compara generación y destruye inmediatamente la sesión devuelta.

@@ -54,6 +54,11 @@ La interfaz MUST analizar localmente el texto decodificado y mostrar los datos e
 - **WHEN** el navegador decodifica un QR de factura
 - **THEN** analiza el contenido y muestra la revisión sin llamar a `POST /api/invoices/qr/preview`
 
+#### Scenario: Revisión sin aviso informativo general
+- **WHEN** se abre la captura QR antes de leer o confirmar un código
+- **THEN** el diálogo no muestra el aviso informativo general sobre revisar los datos, autenticidad fiscal y URL
+- **AND** mantiene las instrucciones necesarias para capturar y los mensajes de error operativos
+
 ### Requirement: Selección del origen para adjunto opcional QR
 
 Después de revisar una lectura QR, el adjunto opcional MUST ofrecer una acción única. En móvil, activarla MUST permitir elegir cámara o archivo; en escritorio MUST abrir directamente el selector de archivos. El adjunto se mantiene independiente de la imagen que se usó para leer el QR.
@@ -61,6 +66,10 @@ Después de revisar una lectura QR, el adjunto opcional MUST ofrecer una acción
 #### Scenario: Elegir origen del adjunto QR en móvil
 - **WHEN** el usuario selecciona adjuntar una imagen aparte en móvil
 - **THEN** puede elegir entre tomar una foto y seleccionar un archivo antes de que la imagen quede adjunta
+
+#### Scenario: Acciones de origen alineadas en móvil
+- **WHEN** se abre la elección de cámara o archivo para un adjunto QR en un viewport móvil
+- **THEN** los botones de origen ocupan el mismo ancho disponible y quedan alineados
 
 #### Scenario: Acciones de revisión QR en móvil
 - **WHEN** se muestra el pie de revisión y confirmación QR en un viewport móvil

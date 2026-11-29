@@ -66,7 +66,7 @@ for (const width of [360, 1280]) test(`QR capture review and confirmation fit ${
   if (width <= 600) await expect(dialog).toHaveClass(/MuiDialog-paperFullScreen/);
   else await expect(dialog).not.toHaveClass(/MuiDialog-paperFullScreen/);
   await expect(dialog.getByRole('textbox', { name: 'Número de factura' })).toHaveValue('QR-E2E-1');
-  await expect(dialog.getByText(/no acredita autenticidad fiscal/i)).toBeVisible();
+  await expect(dialog.getByText(/no acredita autenticidad fiscal/i)).toHaveCount(0);
   await dialog.getByLabel('Vehículo y asignación').click();
   await page.getByRole('option', { name: /ABC123/ }).click();
   await expect(dialog.getByRole('textbox', { name: 'Número de factura' })).toHaveAttribute('readonly');

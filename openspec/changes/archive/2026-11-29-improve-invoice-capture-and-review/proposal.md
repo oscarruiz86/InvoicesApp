@@ -11,6 +11,8 @@ El flujo actual de facturas oculta información relevante del conductor y ofrece
 - Garantizar que cerrar, cancelar o abandonar la cámara detenga el escáner, sus pistas y cualquier lectura pendiente, sin dejar la interfaz en un ciclo de procesamiento.
 - Presentar la captura por cámara a pantalla completa en dispositivos móviles y devolver al usuario al flujo anterior al detenerla.
 - Permitir que el selector de imagen del registro manual móvil ofrezca tanto cámara como archivos compatibles.
+- Alinear a todo el ancho disponible las acciones de selección de imagen y consulta de factura en tarjetas móviles, e identificar con un distintivo las facturas editables.
+- Quitar el aviso informativo del diálogo QR y conservar los controles operativos y los errores que sí requieren atención.
 - Devolver errores de validación con campos identificables —incluidos NIT inválido y total inconsistente— y hacer que el formulario resalte los campos afectados, muestre ayuda específica y enfoque el primer error.
 - Abrir las imágenes de factura en un visor de pantalla completa con controles de zoom, restablecimiento y cierre accesibles.
 - Añadir cobertura unitaria y responsiva para escritorio y móvil sobre estos comportamientos.
@@ -24,7 +26,7 @@ Ninguna.
 ### Modified Capabilities
 
 - `invoice-management`: ampliar la presentación de conductor, la carga móvil de soportes, la validación por campo y el visor accesible de imágenes.
-- `invoice-qr-scanning`: mejorar la navegación entre captura QR y manual, el ciclo de vida del escáner y la experiencia de cámara a pantalla completa en móviles.
+- `invoice-qr-scanning`: mejorar la navegación entre captura QR y manual, el ciclo de vida del escáner y la experiencia de cámara a pantalla completa en móviles, sin el aviso informativo señalado.
 
 ## Impact
 

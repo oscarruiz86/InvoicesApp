@@ -729,10 +729,14 @@ export function InvoicesPage({ api, assignments, context, authorization, loadQrD
       {page && <Box sx={{ display: { xs: 'none', md: 'block' } }}><DataPagination page={query.page} pageSize={query.pageSize} total={page.total} onPageChange={next => setQuery(value => ({ ...value, page: next }))}
         onPageSizeChange={size => setQuery(value => ({ ...value, page: 1, pageSize: size }))} onRefresh={() => void load()} disabled={loading} /></Box>}
       {page?.items.map(value => <Paper key={`mobile-${value.id}`} variant="outlined" sx={{ display: { xs: 'block', md: 'none' }, p: 1.5 }}>
-        <Typography sx={{ fontWeight: 700 }}>{value.invoiceNumber}</Typography><Typography>{value.invoiceDate} · {value.vehiclePlate ?? value.vehicleId}</Typography>
+        <Stack direction="row" spacing={1} sx={{ alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap' }}>
+          <Typography sx={{ fontWeight: 700, overflowWrap: 'anywhere' }}>{value.invoiceNumber}</Typography>
+          {canEditInvoice(value) && <Chip size="small" color="primary" label="Editable" />}
+        </Stack>
+        <Typography>{value.invoiceDate} · {value.vehiclePlate ?? value.vehicleId}</Typography>
         <Typography>Conductor: {value.driver?.name ?? `ID ${value.driver?.id ?? value.driverId} · nombre no disponible`}</Typography>
         <Typography>Origen: {value.origin === 'QR' ? 'Lectura QR' : 'Manual'}</Typography>{value.captureChannel === 'OFFLINE' && <Chip size="small" color="info" label="Offline" sx={{ mt: 0.5 }} />}
-        <Typography>{money(value.amounts.totalAmount)}</Typography><Button onClick={() => detailFor(value)}>Consultar factura</Button></Paper>)}
+        <Typography>{money(value.amounts.totalAmount)}</Typography><Button fullWidth onClick={() => detailFor(value)}>Consultar factura</Button></Paper>)}
       {page && <Box sx={{ display: { xs: 'block', md: 'none' } }}><DataPagination page={query.page} pageSize={query.pageSize} total={page.total} onPageChange={next => setQuery(value => ({ ...value, page: next }))}
         onPageSizeChange={size => setQuery(value => ({ ...value, page: 1, pageSize: size }))} onRefresh={() => void load()} disabled={loading} /></Box>}
     </DataTable>
@@ -791,7 +795,7 @@ export function InvoicesPage({ api, assignments, context, authorization, loadQrD
     <Dialog open={imageSourceOpen} onClose={() => setImageSourceOpen(false)} fullWidth maxWidth="xs" aria-labelledby="invoice-image-source-title">
       <DialogTitle id="invoice-image-source-title">Adjuntar imagen de factura</DialogTitle>
       <DialogContent><Typography>¿Cómo quieres agregar la imagen?</Typography></DialogContent>
-      <DialogActions sx={{ flexDirection: { xs: 'column', sm: 'row' }, alignItems: 'stretch', '& > :not(style)': { width: { xs: '100%', sm: 'auto' } } }}>
+      <DialogActions sx={{ flexDirection: { xs: 'column', sm: 'row' }, alignItems: 'stretch', '& > :not(style)': { width: { xs: '100%', sm: 'auto' }, ml: { xs: '0 !important', sm: undefined } } }}>
         <Button variant="outlined" onClick={() => { setImageSourceOpen(false); cameraImageInput.current?.click(); }}>Tomar foto</Button>
         <Button variant="outlined" onClick={() => { setImageSourceOpen(false); fileImageInput.current?.click(); }}>Seleccionar archivo</Button>
         <Button onClick={() => setImageSourceOpen(false)}>Cancelar</Button>

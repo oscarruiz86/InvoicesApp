@@ -265,6 +265,19 @@ Las representaciones autorizadas de lista y detalle de factura MUST incluir el i
 - **WHEN** la factura es legible pero el nombre presentable del conductor ya no puede resolverse
 - **THEN** la interfaz muestra el identificador conservado y un indicador neutro de nombre no disponible sin ocultar la factura
 
+### Requirement: Acciones de tarjeta móvil de factura
+
+Las tarjetas móviles de factura MUST ofrecer la consulta en un botón de ancho completo y MUST identificar las facturas editables mediante un distintivo visible.
+
+#### Scenario: Consultar factura desde tarjeta móvil
+- **WHEN** una factura aparece en una tarjeta para viewport móvil
+- **THEN** el botón `Consultar factura` ocupa el ancho interior disponible de la tarjeta
+
+#### Scenario: Distintivo de edición en tarjeta móvil
+- **WHEN** una factura disponible para edición se presenta en una tarjeta móvil
+- **THEN** la tarjeta muestra un distintivo `Editable` junto al número para facilitar su identificación
+- **AND** no muestra el distintivo si faltan permiso o elegibilidad para editar
+
 ### Requirement: Selección móvil del soporte manual
 
 El registro manual MUST presentar una única acción para adjuntar imagen. En móvil, activarla MUST preguntar si se desea tomar una foto o seleccionar un archivo; en escritorio MUST abrir directamente el selector de archivos. Ambas entradas MUST aceptar JPEG o PNG, aplicar las mismas validaciones y mostrar la misma previsualización antes de guardar.
@@ -284,6 +297,10 @@ El registro manual MUST presentar una única acción para adjuntar imagen. En m�
 #### Scenario: Acciones del formulario en móvil
 - **WHEN** se muestra el pie del formulario manual en un viewport móvil
 - **THEN** cada botón ocupa el ancho disponible del diálogo
+
+#### Scenario: Acciones del selector de imagen en móvil
+- **WHEN** se abre la elección entre cámara y archivo desde el formulario manual en un viewport móvil
+- **THEN** los botones para tomar foto, seleccionar archivo y cancelar ocupan el mismo ancho disponible y quedan alineados
 
 ### Requirement: Validación accionable por campo
 
