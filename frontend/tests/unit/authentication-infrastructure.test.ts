@@ -110,13 +110,16 @@ describe('OIDC session lifecycle', () => {
     const session = createKeycloakSession(configuration, { factory: () => client });
     const states: SessionSnapshot[] = []; session.subscribe(state => states.push(state));
     await session.initialize();
+    let reentrant!: Promise<string>;
+    session.subscribe(state => { if (state.status === 'refreshing') reentrant = session.getAccessToken(); });
     const first = session.getAccessToken(); const second = session.getAccessToken();
+    await Promise.resolve();
     expect(client.updateToken).toHaveBeenCalledOnce(); expect(session.snapshot().status).toBe('refreshing');
-    complete(); expect(await first).toBe('renewed-in-memory'); expect(await second).toBe('renewed-in-memory');
+    complete(); expect(await first).toBe('renewed-in-memory'); expect(await second).toBe('renewed-in-memory'); expect(await reentrant).toBe('renewed-in-memory');
     expect(session.snapshot().status).toBe('authenticated'); expect(JSON.stringify(states)).not.toContain('in-memory');
   });
   it('clears rejected refresh and refuses further protected calls', async () => {
-    const client = sdk(); client.isTokenExpired = () => true; client.updateToken = async () => { throw new Error('provider private error'); };
+    const client = sdk(); client.isTokenExpired = () => true; client.updateToken = async () => { throw Object.assign(new Error('refresh rejected'), { response: new Response('', { status: 400 }) }); };
     const session = createKeycloakSession(configuration, { factory: () => client }); await session.initialize();
     await expect(session.getAccessToken()).rejects.toMatchObject({ code: 'UNAUTHENTICATED' });
     expect(session.snapshot()).toEqual({ status: 'error', error: 'SESSION_EXPIRED' });
@@ -129,12 +132,28 @@ describe('OIDC session lifecycle', () => {
       const client = sdk(); client.isTokenExpired = () => true; client.updateToken = async () => { throw new Error('network unavailable'); };
       const session = createKeycloakSession(configuration, { factory: () => client }); await session.initialize();
       await expect(session.getAccessToken()).rejects.toMatchObject({ code: 'NETWORK' });
-      expect(session.snapshot().status).toBe('refreshing');
+      expect(session.snapshot()).toMatchObject({ status: 'refreshing', error: 'SESSION_UNAVAILABLE' });
       expect(client.token).toBe('access-in-memory');
     } finally {
       if (onlineDescriptor) Object.defineProperty(navigator, 'onLine', onlineDescriptor);
       else Reflect.deleteProperty(navigator, 'onLine');
     }
+  });
+  it('keeps the session recoverable when Keycloak returns a temporary refresh response', async () => {
+    const client = sdk(); client.isTokenExpired = () => true;
+    client.updateToken = async () => { throw Object.assign(new Error('provider unavailable'), { response: new Response('', { status: 503 }) }); };
+    const session = createKeycloakSession(configuration, { factory: () => client }); await session.initialize();
+    await expect(session.getAccessToken()).rejects.toMatchObject({ code: 'NETWORK' });
+    expect(session.snapshot()).toMatchObject({ status: 'refreshing', error: 'SESSION_UNAVAILABLE' });
+    expect(client.token).toBe('access-in-memory');
+  });
+  it('does not treat an unexpected refresh HTTP status as a confirmed session expiry', async () => {
+    const client = sdk(); client.isTokenExpired = () => true;
+    client.updateToken = async () => { throw Object.assign(new Error('unexpected provider response'), { response: new Response('', { status: 401 }) }); };
+    const session = createKeycloakSession(configuration, { factory: () => client }); await session.initialize();
+    await expect(session.getAccessToken()).rejects.toMatchObject({ code: 'NETWORK' });
+    expect(session.snapshot()).toMatchObject({ status: 'refreshing', error: 'SESSION_UNAVAILABLE' });
+    expect(client.token).toBe('access-in-memory');
   });
   it('checks freshness after a suspended tab returns and handles the SDK expiry event', async () => {
     vi.useFakeTimers();
@@ -150,15 +169,17 @@ describe('OIDC session lifecycle', () => {
     expect(client.updateToken).toHaveBeenCalledTimes(2);
     expect(session.snapshot().status).toBe('authenticated');
   });
-  it('times out refresh and discards late results', async () => {
+  it('keeps a timed out refresh recoverable and accepts a late successful token', async () => {
     vi.useFakeTimers();
-    const client = sdk(); client.isTokenExpired = () => true;
+    const client = sdk(); let expired = true; client.isTokenExpired = () => expired;
     let complete!: () => void;
-    client.updateToken = () => new Promise(resolve => { complete = () => { client.token = 'late-token'; resolve(true); }; });
+    client.updateToken = () => new Promise(resolve => { complete = () => { client.token = 'late-token'; expired = false; resolve(true); }; });
     const session = createKeycloakSession(configuration, { factory: () => client, timeoutMs: 50 }); await session.initialize();
-    const result = expect(session.getAccessToken()).rejects.toThrow('UNAUTHENTICATED');
-    await vi.advanceTimersByTimeAsync(51); await result; complete(); await Promise.resolve();
-    expect(client.token).toBeUndefined(); expect(session.snapshot().error).toBe('SESSION_EXPIRED');
+    const result = expect(session.getAccessToken()).rejects.toMatchObject({ code: 'TIMEOUT' });
+    await vi.advanceTimersByTimeAsync(51); await result;
+    expect(session.snapshot()).toMatchObject({ status: 'refreshing', error: 'SESSION_UNAVAILABLE' });
+    complete(); await Promise.resolve(); await Promise.resolve();
+    expect(await session.getAccessToken()).toBe('late-token'); expect(session.snapshot()).toMatchObject({ status: 'authenticated' });
   });
   it('logs out during renewal, ignores late tokens and handles remote navigation failure', async () => {
     const client = sdk(); client.isTokenExpired = () => true;

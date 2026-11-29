@@ -6,7 +6,10 @@ export function OfflinePreparationIndicator({ snapshot, onRetry }: { readonly sn
   const label = snapshot.state === 'preparing' ? 'Preparando captura offline…' : snapshot.state === 'ready' ? 'Captura offline lista'
     : snapshot.state === 'expired' ? 'Credencial offline vencida' : 'Captura offline no disponible';
   const reason = snapshot.reason === 'NO_ACTIVE_ASSIGNMENTS' ? 'No hay asignaciones activas disponibles.'
-    : snapshot.reason === 'PREPARATION_FAILED' ? 'No se pudo preparar la captura offline.' : null;
+    : snapshot.reason === 'NETWORK' ? 'La conexión no está disponible; puedes reintentar cuando se recupere.'
+      : snapshot.reason === 'TIMEOUT' ? 'El servicio tardó demasiado en responder; puedes reintentar.'
+        : snapshot.reason === 'UNAVAILABLE' ? 'El servicio no está disponible temporalmente; puedes reintentar.'
+          : snapshot.reason === 'PREPARATION_FAILED' ? 'No se pudo preparar la captura offline.' : null;
   const details = [snapshot.state === 'ready' ? 'Sincronización offline disponible.' : label, reason,
     `${snapshot.assignments} asignaciones disponibles`, snapshot.expiresAt ? `Válida hasta ${new Date(snapshot.expiresAt).toLocaleString('es-CO')}` : null,
     `${snapshot.pending} pendientes de sincronización`, snapshot.persistent === false ? 'Almacenamiento no persistente' : snapshot.persistent === true ? 'Almacenamiento persistente' : null]

@@ -7,6 +7,7 @@ const messages = {
   CONFIGURATION: 'La autenticación no está configurada. Revisa la configuración de Keycloak.',
   AUTHENTICATION: 'No se pudo iniciar sesión. Reinténtalo.',
   SESSION_EXPIRED: 'La sesión terminó. Inicia sesión para continuar.',
+  SESSION_UNAVAILABLE: 'No se pudo verificar la sesión por un problema temporal de conexión. Intenta nuevamente cuando se restablezca.',
   LOGOUT_UNCONFIRMED: 'No se pudo confirmar el cierre remoto. Puedes volver a iniciar sesión.',
 };
 

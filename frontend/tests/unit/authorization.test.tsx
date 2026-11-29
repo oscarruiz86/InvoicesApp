@@ -127,14 +127,17 @@ describe('authorization state and context generations', () => {
     vi.useFakeTimers();
     const { store, read, publish } = setup();
     await store.getState().refresh(); expect(store.getState().has('invoices:read')).toBe(true);
-    read.mockImplementationOnce(() => new Promise(() => {}));
+    let finish!: (value: PermissionsSnapshot) => void;
+    read.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
     await vi.advanceTimersByTimeAsync(30_000);
     expect(store.getState().has('invoices:read')).toBe(true); expect(store.getState().status).toBe('ready'); expect(store.getState().refreshing).toBe(true);
     expect(store.getState().snapshot?.permissions).toContain('invoices:read');
     publish({ status: 'refreshing' }); expect(store.getState().snapshot?.permissions).toContain('invoices:read');
     publish({ status: 'authenticated', credentialRevision: 2 });
-    await vi.advanceTimersByTimeAsync(0); expect(store.getState().status).toBe('ready'); expect(store.getState().refreshing).toBe(false);
-    expect(read).toHaveBeenCalledTimes(3);
+    expect(read).toHaveBeenCalledTimes(2);
+    finish(snapshot()); await vi.advanceTimersByTimeAsync(0);
+    expect(store.getState().status).toBe('ready'); expect(store.getState().refreshing).toBe(false);
+    expect(read).toHaveBeenCalledTimes(2);
   });
   it('keeps the last verified same-scope permissions during a network interruption and retries them', async () => {
     vi.useFakeTimers();

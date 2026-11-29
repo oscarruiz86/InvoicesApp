@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ChangeEvent } from 'react';
 import { useStore } from 'zustand';
 import { Alert, Autocomplete, Box, Button, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, Link, MenuItem, Paper,
-  Stack, SvgIcon, Tab, Table, TableBody, TableCell, TableHead, TableRow, Tabs, TextField, Typography } from '@mui/material';
+  Stack, SvgIcon, Tab, Table, TableBody, TableCell, TableHead, TableRow, Tabs, TextField, Typography, useMediaQuery, useTheme } from '@mui/material';
 import type { AuthorizationStore } from '@/modules/authentication/presentation/authorization-store';
 import type { ContextStore } from '@/modules/organization-context/presentation/context-store';
 import { DataPagination } from '@/shared/components/data-pagination';
@@ -130,9 +130,15 @@ export function InvoicesPage({ api, assignments, context, authorization, loadQrD
   readonly offlineQueue: OfflineInvoiceQueuePort; readonly verifyCredential: OfflineCredentialVerifier }) {
   const current = useStore(context), auth = useStore(authorization);
   const [query, setQuery] = useState<InvoiceQuery>({ page: 1, pageSize: 20, sort: 'invoiceDate', direction: 'desc' });
+  const theme = useTheme();
+  const mobileViewport = useMediaQuery(theme.breakpoints.down('sm'));
+  const coarsePointer = useMediaQuery('(pointer: coarse)');
+  const canCaptureFromCamera = mobileViewport && coarsePointer;
   const [draft, setDraft] = useState({ q: '', vehicleId: '', vehicleLabel: '', driverId: '', driverLabel: '', dateFrom: '', dateTo: '' });
   const [filterDraft, setFilterDraft] = useState(draft), [filtersOpen, setFiltersOpen] = useState(false);
   const [qrOpen, setQrOpen] = useState(false);
+  const [imageSourceOpen, setImageSourceOpen] = useState(false);
+  const cameraImageInput = useRef<HTMLInputElement | null>(null), fileImageInput = useRef<HTMLInputElement | null>(null);
   const [data, setData] = useState<{ generation: number; page: Awaited<ReturnType<InvoiceApi['list']>> } | null>(null);
   const [error, setError] = useState<{ generation: number; text: string } | null>(null), [notice, setNotice] = useState<string | null>(null);
   const [loading, setLoading] = useState(false), [busy, setBusy] = useState(false);
@@ -545,13 +551,12 @@ export function InvoicesPage({ api, assignments, context, authorization, loadQrD
       {safeForm.invoice.qrMetadata?.cufe && <TextField fullWidth label="CUFE" value={safeForm.invoice.qrMetadata.cufe} slotProps={{ input: { readOnly: true } }} />}
       {safeSourceUrl(safeForm.invoice.qrMetadata?.sourceUrl) && <Box sx={{ minWidth: 0 }}><Typography variant="caption" color="text.secondary">Link de origen QR</Typography><Link href={safeSourceUrl(safeForm.invoice.qrMetadata?.sourceUrl)!} target="_blank" rel="noopener noreferrer" sx={{ display: 'block' }}>Ir a la DIAN</Link></Box>}
     </Box>}
-    <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
-      <Button component="label" variant="outlined" disabled={busy} aria-required={safeForm.mode === 'create'} sx={{ display: { xs: 'inline-flex', sm: 'none' } }}>
-        Tomar foto {safeForm.mode === 'create' ? '(obligatoria) *' : '(opcional)'}<input hidden type="file" accept="image/jpeg,image/png" capture="environment" aria-label="Tomar foto de factura" onChange={event => { field('image', event.target.files?.[0]); event.currentTarget.value = ''; }} />
+    <Stack spacing={1}>
+      <Button variant="outlined" disabled={busy} aria-required={safeForm.mode === 'create'} onClick={() => canCaptureFromCamera ? setImageSourceOpen(true) : fileImageInput.current?.click()}>
+        Adjuntar imagen {safeForm.mode === 'create' ? '*' : '(opcional)'}
       </Button>
-      <Button component="label" variant="outlined" disabled={busy} aria-required={safeForm.mode === 'create'}>
-        Elegir archivo {safeForm.mode === 'create' ? '(obligatorio) *' : '(opcional)'}<input hidden type="file" accept="image/jpeg,image/png" aria-label={safeForm.mode === 'create' ? 'Imagen de factura obligatoria' : 'Imagen opcional de factura'} onChange={event => { field('image', event.target.files?.[0]); event.currentTarget.value = ''; }} />
-      </Button>
+      <input ref={cameraImageInput} hidden type="file" accept="image/jpeg,image/png" capture="environment" aria-label="Tomar foto de factura" onChange={event => { field('image', event.target.files?.[0]); event.currentTarget.value = ''; }} />
+      <input ref={fileImageInput} hidden type="file" accept="image/jpeg,image/png" aria-label={safeForm.mode === 'create' ? 'Imagen de factura obligatoria' : 'Imagen opcional de factura'} onChange={event => { field('image', event.target.files?.[0]); event.currentTarget.value = ''; }} />
     </Stack>
     {safeForm.mode === 'create' && !safeForm.value.image && <Typography role="alert" color="error" variant="body2">Adjunta la imagen de la factura para poder registrarla.</Typography>}
     {preview && <Box component="img" src={preview} alt="Vista previa de la imagen adjunta" sx={{ maxWidth: '100%', maxHeight: 240, objectFit: 'contain', borderRadius: 1 }} />}
@@ -726,10 +731,14 @@ export function InvoicesPage({ api, assignments, context, authorization, loadQrD
       {page && <Box sx={{ display: { xs: 'none', md: 'block' } }}><DataPagination page={query.page} pageSize={query.pageSize} total={page.total} onPageChange={next => setQuery(value => ({ ...value, page: next }))}
         onPageSizeChange={size => setQuery(value => ({ ...value, page: 1, pageSize: size }))} onRefresh={() => void load()} disabled={loading} /></Box>}
       {page?.items.map(value => <Paper key={`mobile-${value.id}`} variant="outlined" sx={{ display: { xs: 'block', md: 'none' }, p: 1.5 }}>
-        <Typography sx={{ fontWeight: 700 }}>{value.invoiceNumber}</Typography><Typography>{value.invoiceDate} · {value.vehiclePlate ?? value.vehicleId}</Typography>
+        <Stack direction="row" spacing={1} sx={{ alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap' }}>
+          <Typography sx={{ fontWeight: 700, overflowWrap: 'anywhere' }}>{value.invoiceNumber}</Typography>
+          {canEditInvoice(value) && <Chip size="small" color="primary" label="Editable" />}
+        </Stack>
+        <Typography>{value.invoiceDate} · {value.vehiclePlate ?? value.vehicleId}</Typography>
         <Typography>Conductor: {value.driver?.name ?? `ID ${value.driver?.id ?? value.driverId} · nombre no disponible`}</Typography>
         <Typography>Origen: {value.origin === 'QR' ? 'Lectura QR' : 'Manual'}</Typography>{value.captureChannel === 'OFFLINE' && <Chip size="small" color="info" label="Offline" sx={{ mt: 0.5 }} />}
-        <Typography>{money(value.amounts.totalAmount)}</Typography><Button onClick={() => detailFor(value)}>Consultar factura</Button></Paper>)}
+        <Typography>{money(value.amounts.totalAmount)}</Typography><Button fullWidth onClick={() => detailFor(value)}>Consultar factura</Button></Paper>)}
       {page && <Box sx={{ display: { xs: 'block', md: 'none' } }}><DataPagination page={query.page} pageSize={query.pageSize} total={page.total} onPageChange={next => setQuery(value => ({ ...value, page: next }))}
         onPageSizeChange={size => setQuery(value => ({ ...value, page: 1, pageSize: size }))} onRefresh={() => void load()} disabled={loading} /></Box>}
     </DataTable>
@@ -778,13 +787,22 @@ export function InvoicesPage({ api, assignments, context, authorization, loadQrD
       </Box>
     </ListFilterDialog>
     <FormDialog open={Boolean(safeForm) && !qrOpen} onClose={() => { setForm(null); setCorrectingRecordId(null); }} busy={busy} maxWidth="md" title={safeForm?.mode === 'create' ? 'Registrar factura manual' : 'Editar factura'} actions={<>
-      <Button disabled={busy} onClick={() => { setForm(null); setCorrectingRecordId(null); }}>Cancelar</Button>
-      {safeForm?.mode === 'create' && has('invoices:create') && <Button variant="outlined" color="primary" disabled={busy} onClick={openQrCapture} startIcon={<SvgIcon fontSize="small" aria-hidden="true"><path d="M3 3h8v8H3V3Zm2 2v4h4V5H5Zm-2 8h8v8H3v-8Zm2 2v4h4v-4H5Zm10-12h4v4h-4V3Zm-2 8h3v3h-3v-3Zm4 0h3v3h-3v-3Zm-4 4h3v3h-3v-3Zm4 0h3v3h-3v-3Zm-4 4h7v2h-7v-2Z" /></SvgIcon>}>Registrar desde QR</Button>}
-      <Button variant="contained" disabled={busy || (safeForm?.mode === 'create' && (!safeForm.value.assignmentId || !safeForm.value.image))} onClick={submit}>{busy ? 'Guardando…' : 'Guardar factura'}</Button>
+      <Button sx={{ width: { xs: '100%', sm: 'auto' }, ml: { xs: '0 !important', sm: undefined } }} disabled={busy} onClick={() => { setForm(null); setCorrectingRecordId(null); }}>Cancelar</Button>
+      {safeForm?.mode === 'create' && has('invoices:create') && <Button sx={{ width: { xs: '100%', sm: 'auto' }, ml: { xs: '0 !important', sm: undefined } }} variant="outlined" color="primary" disabled={busy} onClick={openQrCapture} startIcon={<SvgIcon fontSize="small" aria-hidden="true"><path d="M3 3h8v8H3V3Zm2 2v4h4V5H5Zm-2 8h8v8H3v-8Zm2 2v4h4v-4H5Zm10-12h4v4h-4V3Zm-2 8h3v3h-3v-3Zm4 0h3v3h-3v-3Zm-4 4h3v3h-3v-3Zm4 0h3v3h-3v-3Zm-4 4h7v2h-7v-2Z" /></SvgIcon>}>Registrar desde QR</Button>}
+      <Button sx={{ width: { xs: '100%', sm: 'auto' }, ml: { xs: '0 !important', sm: undefined } }} variant="contained" disabled={busy || (safeForm?.mode === 'create' && (!safeForm.value.assignmentId || !safeForm.value.image))} onClick={submit}>{busy ? 'Guardando…' : 'Guardar factura'}</Button>
     </>}>
-      {!safeForm?.value.assignmentId && safeForm?.mode === 'create' && <Alert severity="info" sx={{ mb: 1 }}>Selecciona una asignación activa propia. La fecha comercial no habilita asignaciones históricas.</Alert>}{formNode}
+      {formNode}
       {optionsLoading && <CircularProgress size={20} />}{message && !Object.keys(fieldErrors).length && <Alert severity="error" sx={{ mt: 1 }}>{message}</Alert>}
     </FormDialog>
+    <Dialog open={imageSourceOpen} onClose={() => setImageSourceOpen(false)} fullWidth maxWidth="xs" aria-labelledby="invoice-image-source-title">
+      <DialogTitle id="invoice-image-source-title">Adjuntar imagen de factura</DialogTitle>
+      <DialogContent><Typography>¿Cómo quieres agregar la imagen?</Typography></DialogContent>
+      <DialogActions sx={{ flexDirection: { xs: 'column', sm: 'row' }, alignItems: 'stretch', '& > :not(style)': { width: { xs: '100%', sm: 'auto' }, ml: { xs: '0 !important', sm: undefined } } }}>
+        {canCaptureFromCamera && <Button variant="outlined" onClick={() => { setImageSourceOpen(false); cameraImageInput.current?.click(); }}>Tomar foto</Button>}
+        <Button variant="outlined" onClick={() => { setImageSourceOpen(false); fileImageInput.current?.click(); }}>Seleccionar archivo</Button>
+        <Button onClick={() => setImageSourceOpen(false)}>Cancelar</Button>
+      </DialogActions>
+    </Dialog>
     <FormDialog open={Boolean(safeDetail)} onClose={() => { setImageOpen(false); setDetail(null); }} maxWidth="md" title="Detalle de factura" actions={<><Button onClick={() => { setImageOpen(false); setDetail(null); }}>Cerrar</Button>{safeDetail?.editability.available && has('invoices:update') && <Button variant="contained" onClick={() => { editDraft(safeDetail.invoice); setDetail(null); }}>Editar</Button>}</>}>
       <Stack spacing={1.25} sx={{ pt: 1 }}>
       {safeDetail && <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'minmax(0, 1fr)', sm: 'repeat(2, minmax(0, 1fr))' }, gap: 1.5 }}>

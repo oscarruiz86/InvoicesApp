@@ -51,11 +51,19 @@ El formulario guardará `fieldErrors` por clave de `FormValues`, además del avi
 
 La suma inconsistente marcará valor, IVA, otros impuestos y total para mostrar la relación completa. El foco irá a valor por ser el primero visualmente. Este mecanismo se compartirá entre alta y edición, sin reemplazar la validación autoritativa del servidor.
 
-### 4. Separar las dos intenciones de selección de imagen móvil
+### 4. Elegir el origen de una sola acción para la imagen
 
-El formulario manual mostrará dos controles respaldados por inputs independientes: `Tomar foto`, con `accept="image/jpeg,image/png"` y `capture="environment"`, y `Elegir archivo`, con el mismo `accept` y sin `capture`. Ambos pasarán el archivo por la misma selección, previsualización y validación existente. En escritorio se conservará al menos la acción de archivo y se podrá mostrar cámara cuando el navegador la soporte.
+El formulario presenta una sola acción `Adjuntar imagen`. En viewport móvil con puntero táctil, esta abre un diálogo breve para elegir `Tomar foto` (input con `capture="environment"`) o `Seleccionar archivo` (input sin `capture`). Con puntero de escritorio abre directamente el selector de archivos, incluso si la ventana es estrecha, porque los navegadores de escritorio suelen tratar `capture` como selección de archivo y no iniciar una cámara. Ambos inputs aceptan JPEG o PNG y comparten la selección, previsualización y validación existentes.
 
-Un único input con `capture` se descarta porque algunos navegadores móviles fuerzan cámara y ocultan archivos, mientras otros ignoran el atributo.
+La elección explícita en móvil evita que dos acciones visibles parezcan requisitos simultáneos, y mantiene separadas las rutas de cámara y galería porque algunos navegadores fuerzan la cámara cuando se usa `capture`.
+
+El pie del formulario usa botones de ancho completo en móvil para facilitar su accionamiento táctil; en escritorio conservan ancho automático.
+
+### 8. Hacer reconocibles las acciones móviles de factura
+
+En las tarjetas móviles, `Consultar factura` ocupa el ancho interior disponible. Cuando la factura tenga permiso y elegibilidad para edición, la tarjeta muestra un chip `Editable` junto al número; el distintivo reutiliza la misma regla de autorización y disponibilidad que habilita la acción de edición en escritorio. El selector móvil de origen de imagen usa botones de ancho completo sin el margen horizontal predeterminado de `DialogActions`, para mantenerlos alineados.
+
+El diálogo QR no muestra el aviso informativo general señalado; conserva las instrucciones de captura, los datos de revisión y los mensajes de error operativos. La regla de que QR no certifica autenticidad fiscal y la prohibición de navegar URL continúan documentadas y se aplican en el sistema.
 
 ### 5. Tratar la cámara QR como una sesión con generación propia
 
