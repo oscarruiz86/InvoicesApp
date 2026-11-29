@@ -40,48 +40,101 @@ function correctionMessage(error: unknown, origin: OfflineInvoiceRecord['origin'
     : 'Revisa fecha, hora, número, NIT, documento, valores e imagen de la factura; luego presenta un registro nuevo.';
 }
 
-export async function synchronizeOfflineInvoices(input: { readonly api: InvoiceApi; readonly scope: PermissionScope;
-  readonly queue: OfflineInvoiceQueuePort; readonly subject: string; readonly thirdPartyId: string; readonly signal: AbortSignal }) {
-  if (running) return running;
-  running = synchronize(input).finally(() => { running = undefined; });
-  return running;
+function retryMessage(error: unknown, origin: OfflineInvoiceRecord['origin']): string {
+  const code = error instanceof RequestError ? error.businessCode : error instanceof ApplicationError ? error.code : '';
+  const details = error instanceof RequestError ? error.details : undefined;
+  const message = details?.message ?? (code === 'SUBMISSION_STORAGE_UNAVAILABLE'
+    ? 'El servidor no pudo guardar o confirmar esta factura.'
+    : code === 'SUBMISSION_PROCESSING_UNAVAILABLE' ? 'Ocurrió un problema interno al procesar esta factura.'
+    : code === 'AUTHORIZATION_UNAVAILABLE' ? 'No fue posible validar tu autorización temporalmente.'
+      : code === 'NETWORK' || code === 'TIMEOUT' ? 'No se pudo contactar al servidor.'
+        : origin === 'QR' ? 'El servidor no pudo procesar temporalmente esta factura QR.'
+          : 'El servidor no pudo procesar temporalmente esta factura.');
+  const reference = details?.reference ? ` Referencia de soporte: ${details.reference}.` : '';
+  const retention = /se conserva/i.test(message) ? '' : ' El registro se conserva y se puede volver a sincronizar.';
+  return `${message}${reference}${retention}`;
 }
 
-let running: Promise<void> | undefined;
+export async function synchronizeOfflineInvoices(input: { readonly api: InvoiceApi; readonly scope: PermissionScope;
+  readonly queue: OfflineInvoiceQueuePort; readonly subject: string; readonly thirdPartyId: string; readonly signal: AbortSignal }): Promise<OfflineInvoiceSyncSummary> {
+  const key = `${input.subject}:${input.thirdPartyId}`;
+  const active = running.get(key);
+  if (active) return active;
+  const task = synchronize(input).finally(() => { if (running.get(key) === task) running.delete(key); });
+  running.set(key, task);
+  return task;
+}
+
+export interface OfflineInvoiceSyncSummary { readonly attempted: number; readonly synchronized: number; readonly linked: number; readonly rejected: number;
+  readonly requiresCorrection: number; readonly retryable: number; readonly conflict: number; }
+const running = new Map<string, Promise<OfflineInvoiceSyncSummary>>();
+function countLocalStatus(summary: { synchronized: number; linked: number; rejected: number; requiresCorrection: number; retryable: number; conflict: number }, status: OfflineInvoiceStatus) {
+  if (status === 'SYNCHRONIZED') summary.synchronized++;
+  else if (status === 'LINKED') summary.linked++;
+  else if (status === 'REJECTED') summary.rejected++;
+  else if (status === 'REQUIRES_CORRECTION') summary.requiresCorrection++;
+  else if (status === 'CONFLICT') summary.conflict++;
+  else if (status === 'PENDING' || status === 'RETRYABLE_FAILURE' || status === 'SENDING') summary.retryable++;
+}
 async function synchronize(input: { readonly api: InvoiceApi; readonly scope: PermissionScope;
-  readonly queue: OfflineInvoiceQueuePort; readonly subject: string; readonly thirdPartyId: string; readonly signal: AbortSignal }): Promise<void> {
-  if (input.scope.kind !== 'organization' || input.scope.thirdPartyId !== input.thirdPartyId || !navigator.onLine) return;
+  readonly queue: OfflineInvoiceQueuePort; readonly subject: string; readonly thirdPartyId: string; readonly signal: AbortSignal }): Promise<OfflineInvoiceSyncSummary> {
+  const summary = { attempted: 0 };
+  const counts = { synchronized: 0, linked: 0, rejected: 0, requiresCorrection: 0, retryable: 0, conflict: 0 };
+  if (input.scope.kind !== 'organization' || input.scope.thirdPartyId !== input.thirdPartyId || !navigator.onLine) return { ...summary, ...counts };
   const records = await input.queue.recoverInterrupted(input.subject, input.thirdPartyId);
   for (const record of records) {
     if (input.signal.aborted || !navigator.onLine) break;
     if (record.subject !== input.subject || record.thirdPartyId !== input.thirdPartyId) continue;
     if (record.status === 'CONFLICT' && record.serverSubmissionId) {
+      summary.attempted++;
+      let result: Awaited<ReturnType<InvoiceApi['offlineSubmission']>>;
       try {
-        const result = await input.api.offlineSubmission(input.scope, record.serverSubmissionId, input.signal);
-        if (['SYNCHRONIZED', 'LINKED', 'REJECTED'].includes(result.status)) await input.queue.remove(record.id);
-        else await input.queue.update(minimized(record, localStatus(result.status), result.resolutionReason ?? undefined, result.id, result.resultInvoiceId));
-      } catch { /* Keep the conflict until the server can report the administrator's decision. */ }
+        result = await input.api.offlineSubmission(input.scope, record.serverSubmissionId, input.signal);
+      } catch (error) {
+        counts.conflict++;
+        await input.queue.update({ ...record, message: `No se pudo consultar el estado de revisión. ${retryMessage(error, record.origin)}` });
+        continue;
+      }
+      if (['SYNCHRONIZED', 'LINKED', 'REJECTED'].includes(result.status)) {
+        await input.queue.remove(record.id);
+        countLocalStatus(counts, result.status);
+      } else {
+        const status = localStatus(result.status);
+        await input.queue.update(minimized(record, status, result.resolutionReason ?? undefined, result.id, result.resultInvoiceId));
+        countLocalStatus(counts, status);
+      }
       continue;
     }
     if (!['PENDING', 'RETRYABLE_FAILURE'].includes(record.status)) continue;
+    summary.attempted++;
     await input.queue.update({ ...record, status: 'SENDING', message: undefined });
+    let result: Awaited<ReturnType<InvoiceApi['submitOffline']>>;
     try {
       const payload = record.origin === 'MANUAL' && record.payload.invoiceTime
         ? { ...record.payload, invoiceTime: normalizeInvoiceTime(record.payload.invoiceTime) } : record.payload;
-      const result = await input.api.submitOffline(input.scope, { origin: record.origin, assignmentId: record.assignmentId, vehicleId: record.vehicleId,
+      result = await input.api.submitOffline(input.scope, { origin: record.origin, assignmentId: record.assignmentId, vehicleId: record.vehicleId,
         payload, ...(imageFile(record) ? { image: imageFile(record) } : {}) }, record.idempotencyKey, input.signal);
-      if (['SYNCHRONIZED', 'LINKED', 'REJECTED'].includes(result.status)) await input.queue.remove(record.id);
-      else await input.queue.update(minimized(record, localStatus(result.status), result.resolutionReason ?? undefined, result.id, result.resultInvoiceId));
     } catch (error) {
       const code = error instanceof RequestError ? error.businessCode : error instanceof ApplicationError ? error.code : '';
       if (['FORBIDDEN', 'IMAGE_INVALID', 'IMAGE_TOO_LARGE', 'IMAGE_TYPE_UNSUPPORTED', 'IMAGE_DIMENSIONS_INVALID', 'IMAGE_REQUIRED', 'INVALID_REQUEST',
         'QR_INVALID', 'QR_INCOMPLETE', 'QR_UNSUPPORTED'].includes(code)) {
         const status: OfflineInvoiceStatus = code === 'FORBIDDEN' ? 'REJECTED' : 'REQUIRES_CORRECTION';
         await input.queue.update(minimized(record, status, correctionMessage(error, record.origin)));
+        countLocalStatus(counts, status);
         continue;
       }
-      await input.queue.update({ ...record, status: 'RETRYABLE_FAILURE', message: 'No fue posible confirmar el resultado; se conserva la misma identidad para reintentar.' });
-      break;
+      await input.queue.update({ ...record, status: 'RETRYABLE_FAILURE', message: retryMessage(error, record.origin) });
+      countLocalStatus(counts, 'RETRYABLE_FAILURE');
+      continue;
+    }
+    if (['SYNCHRONIZED', 'LINKED', 'REJECTED'].includes(result.status)) {
+      await input.queue.remove(record.id);
+      countLocalStatus(counts, result.status);
+    } else {
+      const status = localStatus(result.status);
+      await input.queue.update(minimized(record, status, result.resolutionReason ?? undefined, result.id, result.resultInvoiceId));
+      countLocalStatus(counts, status);
     }
   }
+  return { ...summary, ...counts };
 }

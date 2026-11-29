@@ -69,6 +69,17 @@ describe('public permissions contract and authenticated transport', () => {
       await expect(Promise.resolve().then(() => http.organization('POST', 'invitations/received/../accept'))).rejects.toMatchObject({ code: 'CONFIGURATION' });
     } finally { http.dispose(); }
   });
+  it('preserves safe offline submission error details for the invoice queue', async () => {
+    const { port } = session();
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ error: { code: 'SUBMISSION_STORAGE_UNAVAILABLE',
+      message: 'No se pudo guardar o confirmar la factura. Se conserva para reintento.', retryable: true, reference: 'b6b11029-b1a4-4d28-8457-727f9b430707' } }, { status: 503 }));
+    const http = createProtectedHttp('/api', { getAccessToken: async () => 'VERIFIED_SESSION_TOKEN' }, port, fetcher);
+    try {
+      await expect(http.invoice('POST', 'invoice-sync/submissions', `scope=organization&thirdPartyId=${'b'.repeat(24)}`, new FormData(), { idempotencyKey: 'stable-offline-key' }))
+        .rejects.toMatchObject({ businessCode: 'SUBMISSION_STORAGE_UNAVAILABLE', details: { message: 'No se pudo guardar o confirmar la factura. Se conserva para reintento.',
+          retryable: true, reference: 'b6b11029-b1a4-4d28-8457-727f9b430707' } });
+    } finally { http.dispose(); }
+  });
   it('keeps the roles destination inside its protected route and notifies on forbidden access', async () => {
     const { port } = session();
     const fetcher = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ error: { code: 'FORBIDDEN', message: 'denied' } }, { status: 403 }));
