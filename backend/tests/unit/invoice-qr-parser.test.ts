@@ -24,6 +24,16 @@ describe('invoice QR v1 parser', () => {
     expect(parseInvoiceQr(dian)).toMatchObject({ invoiceNumber: 'F-2', invoiceAtUtc: '2026-11-20T17:30:00.000Z',
       metadata: { cufe: 'a'.repeat(96), sourceUrl: 'https://catalogo-vpfe.dian.gov.co/document/searchqr?documentkey=fixture' } });
   });
+  it('accepts semicolon-separated provider fields and the ValTotalFac alias', () => {
+    const cufe = 'ad2b77f06f645107ca18b421c5df4da01638a14c645640ed4e51b31d72ecf783c229c0d04516ca3165a251053fa42d9c';
+    const compact = `NumFac=K2N2299880;FecFac=2026-11-28;HorFac=19:21:34-05:00;NitFac=900276962;DocAdq=1052947713;ValFac=132417.65;ValIva=8572.35;ValOtroIm=0.00;ValTotalFac=140990.00;CUFE=${cufe};QRCode=https://catalogo-vpfe.dian.gov.co/document/searchqr?documentkey=${cufe}`;
+    expect(parseInvoiceQr(compact)).toMatchObject({ invoiceNumber: 'K2N2299880', invoiceAtUtc: '2026-11-29T00:21:34.000Z',
+      amount: '132417.65', vatAmount: '8572.35', otherTaxesAmount: '0.00', totalAmount: '140990.00', metadata: { cufe, sourceUrl: `https://catalogo-vpfe.dian.gov.co/document/searchqr?documentkey=${cufe}` } });
+  });
+  it('rejects duplicate canonical and aliased total fields', () => {
+    const conflicting = fixture + '\nValTotalFac=119.00';
+    expect(() => parseInvoiceQr(conflicting)).toThrow('QR_INVALID');
+  });
   it('accepts a payable total that differs from line value plus tax fields', () => {
     const adjusted = fixture.replace('ValFac=100.00', 'ValFac=21571.00').replace('ValIva=19', 'ValIva=4098.49')
       .replace('ValTolFac=119.00', 'ValTolFac=25670.00');
