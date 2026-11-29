@@ -157,7 +157,7 @@ export function InvoicesPage({ api, assignments, context, authorization, loadQrD
   const [conflicts, setConflicts] = useState<OfflineInvoiceConflictItemDto[]>([]), [conflictsLoading, setConflictsLoading] = useState(false);
   const [conflictsTotal, setConflictsTotal] = useState(0), [conflictPageNumber, setConflictPageNumber] = useState(1);
   const [conflictAssignments, setConflictAssignments] = useState<Record<string, AssignmentDto>>({}), [conflictsDialogOpen, setConflictsDialogOpen] = useState(false);
-  const [retryingRecordId, setRetryingRecordId] = useState<string | null>(null);
+  const [syncBatchActive, setSyncBatchActive] = useState(false);
   const [resolutionTarget, setResolutionTarget] = useState<OfflineInvoiceConflictItemDto | null>(null);
   const [resolutionReason, setResolutionReason] = useState(''), [candidateId, setCandidateId] = useState('');
   const [conflictImage, setConflictImage] = useState<string | null>(null), [conflictImageOpen, setConflictImageOpen] = useState(false);
@@ -185,6 +185,10 @@ export function InvoicesPage({ api, assignments, context, authorization, loadQrD
     && current.activeContext?.kind === 'ORGANIZATION' && current.activeContext.organizationType === 'THIRD_PARTY');
   const pendingOfflineRecords = offlineRecords.filter(record => !['SYNCHRONIZED', 'LINKED', 'REJECTED'].includes(record.status));
   const visibleOfflineRecords = pendingOfflineRecords.slice((queuePageNumber - 1) * queuePageSize, queuePageNumber * queuePageSize);
+  const activeOfflineRecord = offlineRecords.find(record => record.status === 'SENDING');
+  const syncEligibleCount = pendingOfflineRecords.filter(record => ['PENDING', 'RETRYABLE_FAILURE'].includes(record.status)
+    || record.status === 'CONFLICT' && Boolean(record.serverSubmissionId)).length;
+  const offlineSyncInProgress = syncBatchActive || Boolean(activeOfflineRecord);
   const historyStatusLabel: Record<OfflineSubmissionHistoryPageDto['items'][number]['status'], string> = {
     PENDING: 'Pendiente de envío', CONFLICT: 'En revisión', REQUIRES_CORRECTION: 'Requiere corrección',
     SYNCHRONIZED: 'Sincronizada', LINKED: 'Vinculada', REJECTED: 'Rechazada',
@@ -481,22 +485,22 @@ export function InvoicesPage({ api, assignments, context, authorization, loadQrD
     finally { capture.release(); }
   }
 
-  async function retryOfflineRecord(record: OfflineInvoiceRecord) {
+  async function synchronizePendingBatch() {
     let capture: ReturnType<ContextStore['capture']>;
     try { capture = context.capture(); } catch { return; }
-    setRetryingRecordId(record.id);
+    const subject = current.activeContext?.authorization.subject;
+    const thirdPartyId = capture.scope.thirdPartyId;
+    if (!subject || !thirdPartyId) { capture.release(); return; }
+    setSyncBatchActive(true); setError(null); setNotice(null);
     try {
-      await synchronizeOfflineInvoices({ api, queue: offlineQueue, scope: capture.scope, subject: record.subject, thirdPartyId: record.thirdPartyId, signal: capture.signal });
-      if (capture.isCurrent()) setOfflineRecords(await offlineQueue.list(record.subject, record.thirdPartyId));
-    } finally { capture.release(); setRetryingRecordId(null); }
-  }
-
-  function runPendingDetailAction() {
-    if (!pendingDetail) return;
-    const record = pendingDetail;
-    setPendingDetail(null);
-    if (record.status === 'REQUIRES_CORRECTION') correctOfflineRecord(record);
-    else if (record.status === 'CONFLICT' || record.status === 'PENDING' || record.status === 'RETRYABLE_FAILURE') void retryOfflineRecord(record);
+      const summary = await synchronizeOfflineInvoices({ api, queue: offlineQueue, scope: capture.scope,
+        subject, thirdPartyId, signal: capture.signal });
+      if (capture.isCurrent()) {
+        setOfflineRecords(await offlineQueue.list(subject, thirdPartyId));
+        setNotice(`Lote finalizado: ${summary.synchronized} sincronizadas, ${summary.linked} vinculadas, ${summary.rejected} rechazadas, ${summary.requiresCorrection} por corregir, ${summary.retryable} para reintentar y ${summary.conflict} en revisión.`);
+      }
+    } catch { if (capture.isCurrent()) setError({ generation: current.generation, text: 'No se pudo acceder a la cola local. Las facturas guardadas en este dispositivo se conservan.' }); }
+    finally { capture.release(); setSyncBatchActive(false); }
   }
 
   async function resolveConflict(action: OfflineInvoiceResolutionInput['action']) {
@@ -580,7 +584,13 @@ export function InvoicesPage({ api, assignments, context, authorization, loadQrD
       {canReadOfflineHistory && <Tab value="history" label="Historial" />}
     </Tabs>}
     {canCaptureOffline && driverTab === 'pending' && pendingOfflineRecords.length > 0 && <Paper component="section" variant="outlined" sx={{ p: 1.5 }}>
-      <Stack spacing={1}><Typography component="h2" variant="h6">Pendientes de sincronización ({pendingOfflineRecords.length})</Typography>
+      <Stack spacing={1}><Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} sx={{ alignItems: { sm: 'center' }, justifyContent: 'space-between' }}>
+        <Typography component="h2" variant="h6">Pendientes de sincronización ({pendingOfflineRecords.length})</Typography>
+        <Button variant="contained" disabled={!navigator.onLine || offlineSyncInProgress || syncEligibleCount === 0} onClick={() => void synchronizePendingBatch()}>
+          {offlineSyncInProgress ? 'Sincronizando pendientes…' : 'Sincronizar pendientes'}
+        </Button>
+      </Stack>
+      {activeOfflineRecord && <Alert severity="info">Procesando {activeOfflineRecord.origin === 'QR' ? 'Factura QR' : `Factura ${activeOfflineRecord.payload.invoiceNumber ?? ''}`}…</Alert>}
         <DataTableSurface sx={{ display: { xs: 'none', md: 'block' } }}><Table size="small" aria-label="Facturas pendientes de sincronización" sx={{
           width: '100%', tableLayout: 'fixed', '& .MuiTableCell-root': { minWidth: 0, overflowWrap: 'anywhere' },
           '& th:last-of-type, & td:last-of-type': { width: 180 },
@@ -590,11 +600,8 @@ export function InvoicesPage({ api, assignments, context, authorization, loadQrD
           <TableCell>{record.origin === 'QR' ? 'Factura QR' : `Factura ${record.payload.invoiceNumber ?? ''}`}</TableCell>
           <TableCell><Chip size="small" color={offlineRecordStatusColor(record.status)} label={offlineRecordStatusLabel[record.status]} /></TableCell>
           <TableCell>{record.message ?? (record.status === 'CONFLICT' ? 'El administrador tercero debe revisar esta factura.' : 'Aún no está confirmada en el servidor.')}</TableCell>
-          <TableCell><Stack direction="row" spacing={0.5}><Button size="small" onClick={() => setPendingDetail(record)}>Ver detalle</Button>{record.status === 'REQUIRES_CORRECTION' ? <Button size="small" onClick={() => correctOfflineRecord(record)}>Corregir</Button>
-            : record.status === 'CONFLICT' ? <Button size="small" disabled={!navigator.onLine || retryingRecordId === record.id}
-              onClick={() => void retryOfflineRecord(record)}>{retryingRecordId === record.id ? 'Consultando…' : 'Actualizar estado'}</Button>
-              : ['PENDING', 'RETRYABLE_FAILURE'].includes(record.status) ? <Button size="small" disabled={!navigator.onLine || retryingRecordId === record.id}
-              onClick={() => void retryOfflineRecord(record)}>{retryingRecordId === record.id ? 'Reintentando…' : 'Reintentar'}</Button> : null}</Stack></TableCell>
+          <TableCell><Stack direction="row" spacing={0.5}><Button size="small" onClick={() => setPendingDetail(record)}>Ver detalle</Button>
+            {record.status === 'REQUIRES_CORRECTION' && <Button size="small" onClick={() => correctOfflineRecord(record)}>Corregir</Button>}</Stack></TableCell>
         </TableRow>)}</TableBody></Table></DataTableSurface>
         <Stack spacing={1} sx={{ display: { xs: 'flex', md: 'none' } }}>{visibleOfflineRecords.map(record => <Paper key={`mobile-pending-${record.id}`} variant="outlined" sx={{ p: 1.25 }}>
           <Stack spacing={0.75}><Stack direction="row" spacing={1} sx={{ justifyContent: 'space-between', alignItems: 'center' }}>
@@ -602,9 +609,7 @@ export function InvoicesPage({ api, assignments, context, authorization, loadQrD
             <Chip size="small" color={offlineRecordStatusColor(record.status)} label={offlineRecordStatusLabel[record.status]} />
           </Stack><Typography variant="body2">{record.message ?? (record.status === 'CONFLICT' ? 'El administrador tercero debe revisar esta factura.' : 'Aún no está confirmada en el servidor.')}</Typography>
           <Stack direction="row" spacing={0.5} useFlexGap sx={{ flexWrap: 'wrap' }}><Button size="small" onClick={() => setPendingDetail(record)}>Ver detalle</Button>
-            {record.status === 'REQUIRES_CORRECTION' ? <Button size="small" onClick={() => correctOfflineRecord(record)}>Corregir</Button>
-              : ['PENDING', 'RETRYABLE_FAILURE'].includes(record.status) ? <Button size="small" disabled={!navigator.onLine || retryingRecordId === record.id} onClick={() => void retryOfflineRecord(record)}>{retryingRecordId === record.id ? 'Reintentando…' : 'Reintentar'}</Button>
-                : record.status === 'CONFLICT' ? <Button size="small" disabled={!navigator.onLine || retryingRecordId === record.id} onClick={() => void retryOfflineRecord(record)}>{retryingRecordId === record.id ? 'Consultando…' : 'Actualizar estado'}</Button> : null}</Stack>
+            {record.status === 'REQUIRES_CORRECTION' && <Button size="small" onClick={() => correctOfflineRecord(record)}>Corregir</Button>}</Stack>
           </Stack></Paper>)}</Stack>
         <DataPagination page={queuePageNumber} pageSize={queuePageSize} total={pendingOfflineRecords.length} label="Páginas de facturas por sincronizar"
           onPageChange={setQueuePageNumber} onPageSizeChange={value => { setQueuePageSize(value); setQueuePageNumber(1); }} />
@@ -764,9 +769,7 @@ export function InvoicesPage({ api, assignments, context, authorization, loadQrD
       </Stack></DialogContent>
       <DialogActions>
         <Button onClick={() => setPendingDetail(null)}>Cerrar</Button>
-        {pendingDetail?.status === 'REQUIRES_CORRECTION' && <Button variant="contained" onClick={runPendingDetailAction}>Corregir</Button>}
-        {pendingDetail && ['PENDING', 'RETRYABLE_FAILURE', 'CONFLICT'].includes(pendingDetail.status) && <Button variant="contained" disabled={!navigator.onLine || retryingRecordId === pendingDetail.id} onClick={runPendingDetailAction}>
-          {pendingDetail.status === 'CONFLICT' ? 'Actualizar estado' : 'Reintentar'}</Button>}
+        {pendingDetail?.status === 'REQUIRES_CORRECTION' && <Button variant="contained" onClick={() => correctOfflineRecord(pendingDetail)}>Corregir factura</Button>}
       </DialogActions>
     </Dialog>
     <ListFilterDialog open={filtersOpen} onClose={() => setFiltersOpen(false)} onApply={applyFilters} title="Filtrar facturas" leadingAction={<Button onClick={clearFilters}>Limpiar</Button>}>

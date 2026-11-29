@@ -79,4 +79,61 @@ describe('offline invoice synchronization', () => {
     await synchronizeOfflineInvoices(input);
     expect(queue.remove).toHaveBeenCalledWith(conflicted.id);
   });
+
+  it('continues the batch after a temporary error and keeps the message on the exact invoice', async () => {
+    vi.stubGlobal('navigator', { onLine: true });
+    const manual: OfflineInvoiceRecord = { id: 'local-manual', subject: 'driver-1', thirdPartyId: 'b'.repeat(24), origin: 'MANUAL', assignmentId: 'a'.repeat(24),
+      vehicleId: 'c'.repeat(24), payload: { invoiceDate: '2026-11-20', invoiceTime: '12:00:00', invoiceNumber: 'Ttttt', issuerNit: '900111222',
+        buyerDocument: '900333444', amount: '100.00', vatAmount: '0.00', otherTaxesAmount: '0.00', totalAmount: '100.00' }, image: new Blob(['img'], { type: 'image/jpeg' }),
+      status: 'PENDING', createdAt: '2026-11-23T12:00:00Z', idempotencyKey: 'manual-stable-key' };
+    const qr: OfflineInvoiceRecord = { ...manual, id: 'local-qr', origin: 'QR', payload: { qrContent: 'private QR payload' }, image: undefined,
+      idempotencyKey: 'qr-stable-key', createdAt: '2026-11-23T12:01:00Z' };
+    const updates: OfflineInvoiceRecord[] = [];
+    const queue = { recoverInterrupted: vi.fn(async () => [manual, qr]), update: vi.fn(async (value: OfflineInvoiceRecord) => { updates.push(value); }),
+      remove: vi.fn(async () => {}) } as unknown as OfflineInvoiceQueuePort;
+    const api = { submitOffline: vi.fn()
+      .mockRejectedValueOnce(new RequestError('SUBMISSION_STORAGE_UNAVAILABLE', [], { message: 'No se pudo guardar.', reference: 'diagnostic-ref', retryable: true }))
+      .mockResolvedValueOnce({ id: 'server-qr', status: 'SYNCHRONIZED' }) } as unknown as InvoiceApi;
+
+    const summary = await synchronizeOfflineInvoices({ api, queue, scope: { kind: 'organization', companyId: null, thirdPartyId: manual.thirdPartyId },
+      subject: manual.subject, thirdPartyId: manual.thirdPartyId, signal: new AbortController().signal });
+
+    expect(api.submitOffline).toHaveBeenCalledTimes(2);
+    expect(vi.mocked(api.submitOffline).mock.calls.map(call => call[1].origin)).toEqual(['MANUAL', 'QR']);
+    expect(vi.mocked(api.submitOffline).mock.calls.map(call => call[2])).toEqual(['manual-stable-key', 'qr-stable-key']);
+    expect(updates.find(value => value.id === manual.id && value.status === 'RETRYABLE_FAILURE')?.message).toContain('diagnostic-ref');
+    expect(queue.remove).toHaveBeenCalledWith(qr.id);
+    expect(summary).toMatchObject({ attempted: 2, synchronized: 1, retryable: 1 });
+  });
+
+  it('stops the batch when local queue persistence itself fails', async () => {
+    vi.stubGlobal('navigator', { onLine: true });
+    const record: OfflineInvoiceRecord = { id: 'local-queue-failure', subject: 'driver-1', thirdPartyId: 'b'.repeat(24), origin: 'QR', assignmentId: 'a'.repeat(24),
+      vehicleId: 'c'.repeat(24), payload: { qrContent: 'payload' }, status: 'PENDING', createdAt: '2026-11-23T12:00:00Z', idempotencyKey: 'stable-key' };
+    const queue = { recoverInterrupted: vi.fn(async () => [record]), update: vi.fn(async () => { throw new Error('OFFLINE_STORAGE_UNAVAILABLE'); }),
+      remove: vi.fn(async () => {}) } as unknown as OfflineInvoiceQueuePort;
+    const api = { submitOffline: vi.fn() } as unknown as InvoiceApi;
+
+    await expect(synchronizeOfflineInvoices({ api, queue, scope: { kind: 'organization', companyId: null, thirdPartyId: record.thirdPartyId },
+      subject: record.subject, thirdPartyId: record.thirdPartyId, signal: new AbortController().signal })).rejects.toThrow('OFFLINE_STORAGE_UNAVAILABLE');
+    expect(api.submitOffline).not.toHaveBeenCalled();
+  });
+
+  it('shares one in-flight batch for concurrent requests in the same context', async () => {
+    vi.stubGlobal('navigator', { onLine: true });
+    const record: OfflineInvoiceRecord = { id: 'local-concurrent', subject: 'driver-1', thirdPartyId: 'b'.repeat(24), origin: 'QR', assignmentId: 'a'.repeat(24),
+      vehicleId: 'c'.repeat(24), payload: { qrContent: 'payload' }, status: 'PENDING', createdAt: '2026-11-23T12:00:00Z', idempotencyKey: 'stable-key' };
+    const queue = { recoverInterrupted: vi.fn(async () => [record]), update: vi.fn(async () => {}), remove: vi.fn(async () => {}) } as unknown as OfflineInvoiceQueuePort;
+    let complete!: (value: { id: string; status: 'SYNCHRONIZED' }) => void;
+    const api = { submitOffline: vi.fn(() => new Promise<{ id: string; status: 'SYNCHRONIZED' }>(resolve => { complete = resolve; })) } as unknown as InvoiceApi;
+    const input = { api, queue, scope: { kind: 'organization' as const, companyId: null, thirdPartyId: record.thirdPartyId }, subject: record.subject,
+      thirdPartyId: record.thirdPartyId, signal: new AbortController().signal };
+
+    const first = synchronizeOfflineInvoices(input);
+    const second = synchronizeOfflineInvoices(input);
+    await vi.waitFor(() => expect(api.submitOffline).toHaveBeenCalledOnce());
+    complete({ id: 'server-id', status: 'SYNCHRONIZED' });
+    await expect(Promise.all([first, second])).resolves.toMatchObject([{ attempted: 1 }, { attempted: 1 }]);
+    expect(api.submitOffline).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ origin: 'QR' }), 'stable-key', expect.any(AbortSignal));
+  });
 });

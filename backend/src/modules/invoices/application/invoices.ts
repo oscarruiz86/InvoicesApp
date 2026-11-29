@@ -15,8 +15,8 @@ export type InvoiceUseCaseErrorCode = 'INVALID_REQUEST' | 'FORBIDDEN' | 'RESOURC
   | 'ASSIGNMENT_HISTORICAL_INTERVAL_INVALID';
 export class InvoiceUseCaseError extends Error {
   readonly fields: readonly string[];
-  constructor(readonly code: InvoiceUseCaseErrorCode, fields: readonly string[] = []) {
-    super(code);
+  constructor(readonly code: InvoiceUseCaseErrorCode, fields: readonly string[] = [], options?: { readonly cause?: unknown }) {
+    super(code, options);
     this.fields = Object.freeze([...new Set(fields)]);
   }
 }
@@ -56,7 +56,7 @@ function mapError(error: unknown): InvoiceUseCaseError {
     'INVOICE_DUPLICATE', 'IDEMPOTENCY_CONFLICT', 'INVOICE_VERSION_CONFLICT', 'EDIT_WINDOW_CLOSED', 'EDIT_POLICY_UNAVAILABLE',
     'INVOICE_AUDIT_UNAVAILABLE', 'CONFIGURATION_ERROR'].includes(code)) return new InvoiceUseCaseError(code as InvoiceUseCaseErrorCode);
   if (code === 'ASSIGNMENT_HISTORICAL_INTERVAL_INVALID') return new InvoiceUseCaseError('ASSIGNMENT_HISTORICAL_INTERVAL_INVALID');
-  return new InvoiceUseCaseError('INVOICE_STORAGE_UNAVAILABLE');
+  return new InvoiceUseCaseError('INVOICE_STORAGE_UNAVAILABLE', [], { cause: error });
 }
 function assertRole(roles: readonly string[], allowed: 'DRIVER' | 'THIRD_PARTY_ADMIN'): void {
   if (!roles.includes(allowed)) throw new InvoiceUseCaseError('FORBIDDEN');

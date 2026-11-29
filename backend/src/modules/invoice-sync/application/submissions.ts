@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import type { AuthenticatedActor } from '@/modules/identity/domain/actor';
 import type { InvoiceAuthorizationPort, InvoiceImageInput } from '@/modules/invoices/application/invoice-ports';
 import type { CreateInvoiceCommand, createInvoices } from '@/modules/invoices/application/invoices';
@@ -11,13 +11,25 @@ export interface OfflineSubmissionCommand {
   readonly thirdPartyId: string; readonly origin: 'MANUAL' | 'QR'; readonly assignmentId: string; readonly vehicleId: string;
   readonly payload: Record<string, string>; readonly image?: InvoiceImageInput; readonly idempotencyKey: string;
 }
+export type OfflineSubmissionStage = 'authorization' | 'identity_lookup' | 'image_stage' | 'submission_persist' | 'assignment_validation'
+  | 'qr_validation' | 'image_read' | 'invoice_persist' | 'submission_confirmation';
+export interface OfflineSubmissionDiagnostic {
+  readonly reference: string; readonly stage: OfflineSubmissionStage; readonly origin: OfflineSubmissionCommand['origin'];
+  readonly submissionId?: string; readonly errorName: string; readonly errorCode: string; readonly causeCode?: string;
+}
 export class OfflineSubmissionError extends Error {
   constructor(readonly code: 'INVALID_REQUEST' | 'FORBIDDEN' | 'IDEMPOTENCY_CONFLICT' | 'SUBMISSION_NOT_FOUND' | 'SUBMISSION_STORAGE_UNAVAILABLE'
-    | 'SUBMISSION_VERSION_CONFLICT' | 'AUTHORIZATION_UNAVAILABLE') { super(code); }
+    | 'SUBMISSION_PROCESSING_UNAVAILABLE' | 'SUBMISSION_VERSION_CONFLICT' | 'AUTHORIZATION_UNAVAILABLE', readonly reference?: string) { super(code); }
 }
 const validId = (value: unknown): value is string => typeof value === 'string' && /^[a-f0-9]{24}$/.test(value);
 const codeOf = (value: unknown) => value && typeof value === 'object' && 'code' in value ? String(value.code) : value instanceof Error ? value.message : '';
 function hash(value: unknown) { return createHash('sha256').update(JSON.stringify(value), 'utf8').digest('hex'); }
+function temporaryFailureCode(stage: OfflineSubmissionStage, error: unknown) {
+  const code = codeOf(error);
+  return ['identity_lookup', 'image_stage', 'submission_persist', 'image_read', 'submission_confirmation'].includes(stage)
+    || ['INVOICE_STORAGE_UNAVAILABLE', 'SUBMISSION_STORAGE_UNAVAILABLE'].includes(code)
+    ? 'SUBMISSION_STORAGE_UNAVAILABLE' as const : 'SUBMISSION_PROCESSING_UNAVAILABLE' as const;
+}
 
 function manualCommand(record: InvoiceSubmission, image?: InvoiceImageInput): CreateInvoiceCommand & { readonly idempotencyKey: string } {
   const field = (name: keyof InvoiceSubmission['payload']): string => {
@@ -48,7 +60,25 @@ function correctionReason(origin: OfflineSubmissionCommand['origin'], code: stri
 
 export function createOfflineInvoiceSubmissions(deps: { readonly repository: OfflineSubmissionRepository; readonly invoices: InvoiceService;
   readonly authorization: InvoiceAuthorizationPort; readonly images: SubmissionImagesPort; readonly facts: InvoiceSyncFactsPort;
-  readonly clock: { now(): Date }; readonly ids: { next(): string } }) {
+  readonly clock: { now(): Date }; readonly ids: { next(): string }; readonly diagnostics?: { error(event: OfflineSubmissionDiagnostic): void } }) {
+  function diagnostic(input: { readonly reference: string; readonly stage: OfflineSubmissionStage; readonly origin: OfflineSubmissionCommand['origin'];
+    readonly submissionId?: string; readonly error: unknown }) {
+    const error = input.error;
+    const errorName = error instanceof Error ? error.name.slice(0, 80) : typeof error;
+    const rawCode = codeOf(error);
+    const errorCode = /^[A-Z0-9_]{1,64}$/.test(rawCode) || /^\d{1,8}$/.test(rawCode) ? rawCode : 'UNEXPECTED_ERROR';
+    let cause = error && typeof error === 'object' && 'cause' in error ? error.cause : undefined;
+    let causeCode: string | undefined;
+    for (let depth = 0; cause !== undefined && depth < 5; depth++) {
+      const rawCauseCode = codeOf(cause);
+      if (/^[A-Z0-9_]{1,64}$/.test(rawCauseCode) || /^\d{1,8}$/.test(rawCauseCode)) causeCode = rawCauseCode;
+      cause = cause && typeof cause === 'object' && 'cause' in cause ? cause.cause : undefined;
+    }
+    const event: OfflineSubmissionDiagnostic = { reference: input.reference, stage: input.stage, origin: input.origin,
+      ...(input.submissionId ? { submissionId: input.submissionId } : {}), errorName, errorCode, ...(causeCode ? { causeCode } : {}) };
+    if (deps.diagnostics) deps.diagnostics.error(event);
+    else console.error(JSON.stringify({ event: 'offline_invoice_submission_failure', ...event }));
+  }
   async function transition(current: InvoiceSubmission, input: Parameters<OfflineSubmissionRepository['transition']>[0]) {
     try { return await deps.repository.transition(input); }
     catch (error) {
@@ -79,30 +109,38 @@ export function createOfflineInvoiceSubmissions(deps: { readonly repository: Off
       if (!receipt.roles.includes('THIRD_PARTY_ADMIN')) throw new OfflineSubmissionError('FORBIDDEN');
     } catch (error) { if (error instanceof OfflineSubmissionError) throw error; throw new OfflineSubmissionError('FORBIDDEN'); }
   }
-  async function process(actor: AuthenticatedActor, record: InvoiceSubmission): Promise<InvoiceSubmission> {
+  async function process(actor: AuthenticatedActor, record: InvoiceSubmission, reference: string,
+    setStage: (stage: OfflineSubmissionStage) => void): Promise<InvoiceSubmission> {
     if (record.status !== 'PENDING') return record;
+    let stage: OfflineSubmissionStage = 'assignment_validation';
+    const moveToStage = (value: OfflineSubmissionStage) => { stage = value; setStage(value); };
+    moveToStage(stage);
     const assignment = await deps.facts.assignment({ subject: record.ownerSubject, thirdPartyId: record.thirdPartyId, assignmentId: record.assignmentId, vehicleId: record.vehicleId });
     if (assignment.status === 'MISSING' || !assignment.facts) return finishRejected(record, 'La asignación no pertenece al conductor o ya no existe.');
     let parsed: Awaited<ReturnType<InvoiceService['previewQr']>> | null = null;
     if (record.origin === 'QR') {
+      moveToStage('qr_validation');
       try { parsed = await deps.invoices.previewQr(actor, { thirdPartyId: record.thirdPartyId, qrContent: record.payload.qrContent! }); }
       catch (error) {
         const code = codeOf(error);
         if (['QR_INVALID', 'QR_INCOMPLETE', 'QR_UNSUPPORTED'].includes(code)) return finishCorrection(record, 'El código QR no se pudo leer o le faltan datos. Vuelve a escanearlo o captura la factura manualmente.');
         if (code === 'FORBIDDEN') return finishRejected(record, 'La autorización para registrar facturas no está vigente.');
-        throw new OfflineSubmissionError('AUTHORIZATION_UNAVAILABLE');
+        diagnostic({ reference, stage: 'qr_validation', origin: record.origin, submissionId: record.id, error });
+        throw new OfflineSubmissionError('AUTHORIZATION_UNAVAILABLE', reference);
       }
     }
     let image: InvoiceImageInput | undefined;
-    try { if (record.imageReference) image = await deps.images.read(record.imageReference); }
-    catch { throw new OfflineSubmissionError('SUBMISSION_STORAGE_UNAVAILABLE'); }
+    moveToStage('image_read');
+    if (record.imageReference) image = await deps.images.read(record.imageReference);
+    moveToStage('invoice_persist');
     try {
       const invoice = record.origin === 'MANUAL'
         ? await deps.invoices.createFromOfflineSubmission(actor, manualCommand(record, image), { id: record.id, expectedVersion: record.version })
         : await deps.invoices.createQrFromOfflineSubmission(actor, { thirdPartyId: record.thirdPartyId, assignmentId: record.assignmentId, vehicleId: record.vehicleId,
           qrContent: record.payload.qrContent!, ...(image ? { image } : {}), idempotencyKey: record.idempotencyKey }, { id: record.id, expectedVersion: record.version });
+      moveToStage('submission_confirmation');
       const result = await deps.repository.find({ id: record.id, thirdPartyId: record.thirdPartyId, ownerSubject: record.ownerSubject });
-      if (!result || result.status !== 'SYNCHRONIZED' || result.resultInvoiceId !== invoice.id) throw new OfflineSubmissionError('SUBMISSION_STORAGE_UNAVAILABLE');
+      if (!result || result.status !== 'SYNCHRONIZED' || result.resultInvoiceId !== invoice.id) throw new Error('SUBMISSION_CONFIRMATION_MISMATCH');
       return result;
     } catch (error) {
       const code = codeOf(error);
@@ -133,8 +171,11 @@ export function createOfflineInvoiceSubmissions(deps: { readonly repository: Off
         throw new OfflineSubmissionError('SUBMISSION_VERSION_CONFLICT');
       }
       if (code === 'FORBIDDEN') return finishRejected(record, 'La autorización para registrar facturas no está vigente.');
-      if (['AUTHORIZATION_UNAVAILABLE', 'CONFIGURATION_ERROR'].includes(code)) throw new OfflineSubmissionError('AUTHORIZATION_UNAVAILABLE');
-      throw new OfflineSubmissionError('SUBMISSION_STORAGE_UNAVAILABLE');
+      if (['AUTHORIZATION_UNAVAILABLE', 'CONFIGURATION_ERROR'].includes(code)) {
+        diagnostic({ reference, stage, origin: record.origin, submissionId: record.id, error });
+        throw new OfflineSubmissionError('AUTHORIZATION_UNAVAILABLE', reference);
+      }
+      throw error;
     }
   }
 
@@ -143,28 +184,64 @@ export function createOfflineInvoiceSubmissions(deps: { readonly repository: Off
       if (!validId(command.thirdPartyId) || !validId(command.assignmentId) || !validId(command.vehicleId) || !command.idempotencyKey || command.idempotencyKey.length > 128
         || !['MANUAL', 'QR'].includes(command.origin) || (command.origin === 'QR' ? typeof command.payload.qrContent !== 'string' : 'qrContent' in command.payload)
         || command.origin === 'MANUAL' && !command.image) throw new OfflineSubmissionError('INVALID_REQUEST');
+      const reference = randomUUID();
+      let stage: OfflineSubmissionStage = 'authorization';
+      let submissionId: string | undefined;
       try {
         const receipt = await deps.authorization.authorize({ actor, thirdPartyId: command.thirdPartyId, permission: 'invoices:create' });
         if (!receipt.roles.includes('DRIVER')) throw new OfflineSubmissionError('FORBIDDEN');
-      } catch (error) { if (error instanceof OfflineSubmissionError) throw error; throw new OfflineSubmissionError('FORBIDDEN'); }
+      } catch (error) {
+        if (error instanceof OfflineSubmissionError) throw error;
+        diagnostic({ reference, stage, origin: command.origin, error });
+        throw new OfflineSubmissionError('AUTHORIZATION_UNAVAILABLE', reference);
+      }
       const requestHash = hash({ origin: command.origin, thirdPartyId: command.thirdPartyId, ownerSubject: actor.subject, assignmentId: command.assignmentId,
         vehicleId: command.vehicleId, payload: command.payload, image: command.image ? { sha256: command.image.sha256, contentType: command.image.contentType, size: command.image.size } : null });
-      const existing = await deps.repository.findByIdentity({ thirdPartyId: command.thirdPartyId, ownerSubject: actor.subject, idempotencyKey: command.idempotencyKey });
+      stage = 'identity_lookup';
+      let existing: InvoiceSubmission | null;
+      try { existing = await deps.repository.findByIdentity({ thirdPartyId: command.thirdPartyId, ownerSubject: actor.subject, idempotencyKey: command.idempotencyKey }); }
+      catch (error) {
+        diagnostic({ reference, stage, origin: command.origin, error });
+        throw new OfflineSubmissionError('SUBMISSION_STORAGE_UNAVAILABLE', reference);
+      }
       if (existing && existing.requestHash !== requestHash) throw new OfflineSubmissionError('IDEMPOTENCY_CONFLICT');
-      if (existing) return process(actor, existing);
+      const setStage = (value: OfflineSubmissionStage) => { stage = value; };
+      if (existing) {
+        submissionId = existing.id;
+        try { return await process(actor, existing, reference, setStage); }
+        catch (error) {
+          if (error instanceof OfflineSubmissionError) throw error;
+          diagnostic({ reference, stage, origin: command.origin, submissionId, error });
+          throw new OfflineSubmissionError(temporaryFailureCode(stage, error), reference);
+        }
+      }
       const id = deps.ids.next();
+      submissionId = id;
       let imageReference: InvoiceSubmission['imageReference'] = null;
-      if (command.image) imageReference = await deps.images.stage({ submissionId: id, thirdPartyId: command.thirdPartyId, vehicleId: command.vehicleId, image: command.image });
       try {
+        if (command.image) { stage = 'image_stage'; imageReference = await deps.images.stage({ submissionId: id, thirdPartyId: command.thirdPartyId, vehicleId: command.vehicleId, image: command.image }); }
+      } catch (error) {
+        diagnostic({ reference, stage, origin: command.origin, submissionId, error });
+        throw new OfflineSubmissionError(temporaryFailureCode(stage, error), reference);
+      }
+      try {
+        stage = 'submission_persist';
         const submission = await deps.repository.create({ id, ownerSubject: actor.subject, thirdPartyId: command.thirdPartyId, origin: command.origin,
           assignmentId: command.assignmentId, vehicleId: command.vehicleId, idempotencyKey: command.idempotencyKey, requestHash,
           payload: command.payload, imageReference, now: deps.clock.now() });
         if (submission.id !== id && imageReference) await discardStage({ id, thirdPartyId: command.thirdPartyId, ownerSubject: actor.subject, reference: imageReference });
-        return process(actor, submission);
+        try { return await process(actor, submission, reference, setStage); }
+        catch (error) {
+          if (error instanceof OfflineSubmissionError) throw error;
+          diagnostic({ reference, stage, origin: command.origin, submissionId, error });
+          throw new OfflineSubmissionError(temporaryFailureCode(stage, error), reference);
+        }
       } catch (error) {
         if (imageReference) await discardStage({ id, thirdPartyId: command.thirdPartyId, ownerSubject: actor.subject, reference: imageReference });
         if (codeOf(error) === 'IDEMPOTENCY_CONFLICT') throw new OfflineSubmissionError('IDEMPOTENCY_CONFLICT');
-        throw error;
+        if (error instanceof OfflineSubmissionError) throw error;
+        diagnostic({ reference, stage, origin: command.origin, submissionId, error });
+        throw new OfflineSubmissionError(temporaryFailureCode(stage, error), reference);
       }
     },
     async own(actor: AuthenticatedActor, input: { readonly id: string; readonly thirdPartyId: string }) {
