@@ -12,9 +12,21 @@ for (const width of [360, 1280]) test(`invoice screens fit ${width}px and suppor
   await expect(width <= 600 ? page.getByText('FAC-E2E-1').last() : page.getByText('FAC-E2E-1').first()).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   await page.screenshot({ path: path.join(evidence, `invoices-${width}.png`), fullPage: true });
-  await page.getByRole('button', { name: 'Registrar factura' }).click();
+  await page.getByRole('button', { name: 'Capturar factura' }).first().click();
   const dialog = page.getByRole('dialog', { name: 'Registrar factura manual' });
+  for (const name of ['Fecha de factura', 'Hora de factura', 'Número de factura', 'NIT del emisor', 'Documento del adquiriente', 'Valor de factura', 'IVA', 'Otros impuestos', 'Valor total']) {
+    await expect(dialog.getByLabel(name)).toHaveAttribute('required', '');
+  }
   await expect(dialog).toBeVisible();
+  const cameraButton = dialog.getByRole('button', { name: /Tomar foto/ });
+  if (width <= 600) await expect(cameraButton).toBeVisible();
+  else await expect(cameraButton).toBeHidden();
+  await expect(dialog.getByRole('button', { name: /Elegir archivo/ })).toBeVisible();
+  const actions = await dialog.getByRole('button').allTextContents();
+  expect(actions.indexOf('Registrar desde QR')).toBeLessThan(actions.indexOf('Guardar factura'));
+  expect(actions.at(-1)).toBe('Guardar factura');
+  const footerActions = await dialog.locator('.MuiDialogActions-root').getByRole('button').allTextContents();
+  expect(footerActions.indexOf('Registrar desde QR')).toBeLessThan(footerActions.indexOf('Guardar factura'));
   await page.keyboard.press('Tab');
   expect(await page.evaluate(() => document.activeElement?.closest('[role="dialog"]') !== null)).toBe(true);
   await page.keyboard.press('Escape');
@@ -25,7 +37,7 @@ for (const width of [360, 1280]) test(`invoice screens fit ${width}px and suppor
 for (const width of [360, 1280]) test(`QR capture review and confirmation fit ${width}px`, async ({ page }) => {
   await page.setViewportSize({ width, height: 900 });
   await page.goto('/tests/e2e/invoice-management-harness.html');
-  await page.getByRole('button', { name: 'Registrar factura' }).click();
+  await page.getByRole('button', { name: 'Capturar factura' }).first().click();
   const manualDialog = page.getByRole('dialog', { name: 'Registrar factura manual' });
   await manualDialog.getByRole('button', { name: 'Registrar desde QR' }).click();
   const dialog = page.getByRole('dialog', { name: 'Registrar factura desde QR' });
@@ -33,6 +45,8 @@ for (const width of [360, 1280]) test(`QR capture review and confirmation fit ${
   await page.keyboard.press('Tab');
   expect(await page.evaluate(() => document.activeElement?.closest('[role="dialog"]') !== null)).toBe(true);
   await page.getByRole('button', { name: 'Abrir cámara' }).click();
+  if (width <= 600) await expect(dialog).toHaveClass(/MuiDialog-paperFullScreen/);
+  else await expect(dialog).not.toHaveClass(/MuiDialog-paperFullScreen/);
   await expect(dialog.getByRole('textbox', { name: 'Número de factura' })).toHaveValue('QR-E2E-1');
   await expect(dialog.getByText(/no acredita autenticidad fiscal/i)).toBeVisible();
   await dialog.getByLabel('Vehículo y asignación').click();
@@ -45,25 +59,56 @@ for (const width of [360, 1280]) test(`QR capture review and confirmation fit ${
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 });
 
+for (const width of [360, 1280]) test(`manual draft returns from QR and invoice image zoom works at ${width}px`, async ({ page }) => {
+  await page.setViewportSize({ width, height: 900 });
+  await page.goto('/tests/e2e/invoice-management-harness.html');
+  await page.getByRole('button', { name: 'Capturar factura' }).first().click();
+  const manual = page.getByRole('dialog', { name: 'Registrar factura manual' });
+  await manual.getByLabel('Número de factura').fill('BORRADOR-1');
+  await manual.getByRole('button', { name: 'Registrar desde QR' }).click();
+  const qr = page.getByRole('dialog', { name: 'Registrar factura desde QR' });
+  const qrActions = await qr.getByRole('button').allTextContents();
+  expect(qrActions.indexOf('Leer imagen local')).toBeLessThan(qrActions.indexOf('Volver al registro manual'));
+  expect(await qr.getByRole('button', { name: 'Volver al registro manual' }).getAttribute('class')).toContain('MuiButton-outlined');
+  await qr.getByRole('button', { name: 'Volver al registro manual' }).click();
+  await expect(manual.getByLabel('Número de factura')).toHaveValue('BORRADOR-1');
+  await manual.getByRole('button', { name: 'Cancelar' }).click();
+  await page.getByRole('button', { name: 'Consultar factura' }).first().click();
+  const detail = page.getByRole('dialog', { name: 'Detalle de factura' });
+  const imageButton = detail.getByRole('button', { name: 'Ver' });
+  await imageButton.click();
+  const viewer = page.getByRole('dialog', { name: 'Imagen de la factura' });
+  await expect(viewer).toBeVisible();
+  await viewer.getByRole('button', { name: 'Acercar' }).click();
+  await expect(viewer.getByText('125%')).toBeVisible();
+  await viewer.getByRole('button', { name: 'Restablecer' }).click();
+  await expect(viewer.getByText('100%')).toBeVisible();
+  await viewer.getByRole('button', { name: 'Cerrar' }).click();
+  await expect(imageButton).toBeFocused();
+});
+
 test('third-party admin links a duplicate with an explicit reason', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.goto('/tests/e2e/invoice-management-harness.html?admin=duplicate');
+  await page.getByRole('button', { name: 'Abrir bandeja de revisión' }).click();
   await expect(page.getByText('Causas: Factura duplicada')).toBeVisible();
   await page.getByRole('button', { name: /Vincular con FAC-E2E-1/ }).click();
   const dialog = page.getByRole('dialog', { name: 'Resolver conflicto' });
   await dialog.getByLabel('Motivo de la decisión').fill('La factura ya estaba registrada.');
   await dialog.getByRole('button', { name: 'Vincular factura' }).click();
   await expect(page.getByText('Decisión registrada con auditoría.')).toBeVisible();
-  await expect(page.getByText('No hay conflictos pendientes para este tercero.')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Abrir bandeja de revisión' })).toHaveCount(0);
 });
 
 test('third-party admin approves a closed assignment after reviewing its image', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.goto('/tests/e2e/invoice-management-harness.html?admin=1');
+  await page.getByRole('button', { name: 'Abrir bandeja de revisión' }).click();
   await expect(page.getByText('Causas: Asignación cerrada')).toBeVisible();
   await page.getByRole('button', { name: 'Revisar imagen' }).click();
   await expect(page.getByRole('dialog', { name: 'Imagen del registro en conflicto' })).toBeVisible();
   await page.getByRole('button', { name: 'Cerrar' }).last().click();
+  await page.getByRole('button', { name: 'Abrir bandeja de revisión' }).click();
   await page.getByRole('button', { name: 'Aprobar asignación cerrada' }).click();
   const dialog = page.getByRole('dialog', { name: 'Resolver conflicto' });
   await dialog.getByLabel('Motivo de la decisión').fill('Revisé la factura, imagen e intervalo histórico.');
@@ -73,6 +118,7 @@ test('third-party admin approves a closed assignment after reviewing its image',
 
 test('third-party admin can reject a conflict and stale decisions require refresh', async ({ page }) => {
   await page.goto('/tests/e2e/invoice-management-harness.html?admin=reject');
+  await page.getByRole('button', { name: 'Abrir bandeja de revisión' }).click();
   await page.getByRole('button', { name: 'Rechazar', exact: true }).click();
   let dialog = page.getByRole('dialog', { name: 'Resolver conflicto' });
   await dialog.getByLabel('Motivo de la decisión').fill('No corresponde al tercero.');
@@ -80,6 +126,7 @@ test('third-party admin can reject a conflict and stale decisions require refres
   await expect(page.getByText('Decisión registrada con auditoría.')).toBeVisible();
 
   await page.goto('/tests/e2e/invoice-management-harness.html?admin=stale');
+  await page.getByRole('button', { name: 'Abrir bandeja de revisión' }).click();
   await page.getByRole('button', { name: 'Aprobar asignación cerrada' }).click();
   dialog = page.getByRole('dialog', { name: 'Resolver conflicto' });
   await dialog.getByLabel('Motivo de la decisión').fill('Intento con versión obsoleta.');

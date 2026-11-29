@@ -22,6 +22,16 @@ export interface InvoiceAssignmentConfirmationPort {
   readOwnActive(input: { readonly actorSubject: string; readonly thirdPartyId: string; readonly assignmentId: string; readonly vehicleId: string }): Promise<InvoiceAssignmentFacts | null>;
   readOwnForOfflineRetry?(input: { readonly actorSubject: string; readonly thirdPartyId: string; readonly assignmentId: string; readonly vehicleId: string }): Promise<InvoiceAssignmentFacts | null>;
 }
+export interface InvoiceDriverSummary {
+  readonly assignmentId: string;
+  readonly driverId: string;
+  readonly name: string | null;
+}
+export interface InvoiceDriverSummaryReader {
+  readMany(input: { readonly thirdPartyId: string; readonly references: readonly {
+    readonly assignmentId: string; readonly driverId: string;
+  }[] }): Promise<readonly InvoiceDriverSummary[]>;
+}
 
 export type InvoiceEditPolicyEvidence = { readonly state: 'UNAVAILABLE' } | { readonly state: 'AVAILABLE'; readonly policy: InvoiceEditPolicy };
 export interface InvoiceEditPolicyReader { read(input: { readonly thirdPartyId: string }): Promise<InvoiceEditPolicyEvidence> }

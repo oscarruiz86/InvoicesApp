@@ -23,12 +23,20 @@ function message(error: InvoiceUseCaseError, operation: InvoiceOperation) {
   const status = ['INVALID_REQUEST', 'IMAGE_REQUIRED'].includes(error.code) ? 400 : error.code === 'FORBIDDEN' ? 403 : error.code === 'RESOURCE_NOT_FOUND' ? 404
     : ['INVOICE_DUPLICATE', 'IDEMPOTENCY_CONFLICT', 'INVOICE_VERSION_CONFLICT', 'ASSIGNMENT_NOT_ELIGIBLE'].includes(error.code) ? 409
     : ['EDIT_WINDOW_CLOSED', 'QR_IMMUTABLE'].includes(error.code) ? 403 : ['QR_INVALID', 'QR_INCOMPLETE', 'QR_UNSUPPORTED'].includes(error.code) ? 400 : 503;
-  const body = error.code === 'IMAGE_REQUIRED' ? 'Adjunta una imagen para registrar la factura manualmente.' : status === 400
-    ? operation === 'qr-preview' || operation === 'qr-create' ? 'Revisa los datos del código QR.' : 'Revisa los datos de la factura.'
-    : status === 403 ? 'No tienes permiso para esta operación o la factura no admite cambios.'
-    : status === 404 ? 'No se encontró la factura.' : status === 409 ? 'La factura cambió o existe un conflicto de duplicidad.'
-      : 'El servicio de facturas no está disponible.';
-  return Response.json({ error: { code: error.code, message: body } }, { status, headers: { 'Cache-Control': 'no-store' } });
+  const fields = error.code === 'INVALID_REQUEST' ? error.fields.filter(field => Object.hasOwn(validationFieldLabels, field)) : [];
+  let body: string;
+  if (error.code === 'IMAGE_REQUIRED') body = 'Adjunta una imagen para registrar la factura manualmente.';
+  else if (status === 400 && fields.includes('issuerNit')) body = 'Revisa el NIT del emisor.';
+  else if (status === 400 && fields.includes('totalAmount') && ['amount', 'vatAmount', 'otherTaxesAmount'].every(field => fields.includes(field))) {
+    body = 'La suma del valor, IVA y otros impuestos debe coincidir con el total.';
+  } else if (status === 400 && fields.length === 1) body = `Revisa el campo ${validationFieldLabels[fields[0]!]}.`;
+  else if (status === 400) body = operation === 'qr-preview' || operation === 'qr-create'
+    ? 'Revisa los datos del código QR.' : 'Revisa los datos de la factura.';
+  else if (status === 403) body = 'No tienes permiso para esta operación o la factura no admite cambios.';
+  else if (status === 404) body = 'No se encontró la factura.';
+  else if (status === 409) body = 'La factura cambió o existe un conflicto de duplicidad.';
+  else body = 'El servicio de facturas no está disponible.';
+  return Response.json({ error: { code: error.code, message: body, ...(fields.length ? { fields } : {}) } }, { status, headers: { 'Cache-Control': 'no-store' } });
 }
 const validationFieldLabels: Record<string, string> = { assignmentId: 'asignación', vehicleId: 'vehículo', invoiceDate: 'fecha de factura', invoiceTime: 'hora de factura',
   invoiceNumber: 'número de factura', issuerNit: 'NIT del emisor', buyerDocument: 'documento del adquiriente', amount: 'valor antes de impuestos',
@@ -108,7 +116,7 @@ export async function invoiceResponse(service: InvoiceUseCases, operation: Invoi
       const { scope: _scope, ...input } = listQuery.parse(raw);
       if (input.dateFrom && input.dateTo && input.dateFrom > input.dateTo) throw new InvoiceUseCaseError('INVALID_REQUEST');
       const page = await service.list(actor, input);
-      result = { ...page, items: page.items.map(item => ({ ...invoiceView(item.invoice as unknown as Record<string, unknown>), editability: item.editability })) };
+      result = { ...page, items: page.items.map(item => ({ ...invoiceView(item.invoice as unknown as Record<string, unknown>), driver: item.driver, editability: item.editability })) };
     } else if (operation === 'qr-preview') {
       const { thirdPartyId } = selected.parse(raw);
       const body = z.object({ qrContent: z.string().min(1).max(16 * 1024) }).strict().parse(await request.json());

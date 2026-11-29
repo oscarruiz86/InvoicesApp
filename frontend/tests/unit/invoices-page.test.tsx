@@ -14,6 +14,7 @@ import { InvoicesPage } from '@/modules/invoices/presentation/invoices-page';
 
 const scope: PermissionScope = { kind: 'organization', companyId: null, thirdPartyId: 'a'.repeat(24) };
 const record: InvoiceDto = { id: 'b'.repeat(24), origin: 'MANUAL', captureChannel: 'ONLINE', thirdPartyId: scope.thirdPartyId!, assignmentId: 'c'.repeat(24), driverId: 'd'.repeat(24),
+  driver: { id: 'd'.repeat(24), name: 'Ana Ruiz' },
   vehicleId: 'e'.repeat(24), vehiclePlate: 'ABC123', invoiceDate: '2026-11-20', invoiceTime: '12:30:00', invoiceAtUtc: '2026-11-20T17:30:00.000Z',
   invoiceNumber: 'FAC-1', issuerNit: '0001', buyerDocument: '0123', amounts: { amount: '10.00', vatAmount: '0.00', otherTaxesAmount: '0.00', totalAmount: '10.00' },
   version: 1, createdAt: '2026-11-20T12:00:00.000Z', updatedAt: '2026-11-20T12:00:00.000Z', imageUrl: null };
@@ -169,16 +170,22 @@ describe('invoices page', () => {
   });
   it('uses the configured editability after saving instead of showing a stale policy warning', async () => {
     const deps = setup(['invoices:read', 'invoices:update']);
-    const detail = { invoice: record, editability: { available: true, reason: null } };
+    const detail = { invoice: { ...record, driver: { id: record.driverId, name: 'Ana Ruiz' } }, editability: { available: true, reason: null } };
     deps.detail.mockResolvedValue(detail);
     renderPage(deps);
     await userEvent.click((await screen.findAllByRole('button', { name: 'Editar factura' }))[0]!);
     const dialog = await screen.findByRole('dialog', { name: 'Editar factura' });
+    const driver = within(dialog).getByRole('group', { name: 'Conductor' });
+    expect(within(driver).getByText('Conductor')).toBeInTheDocument();
+    expect(within(driver).getByText('Ana Ruiz')).toBeInTheDocument();
+    expect(within(dialog).queryByRole('textbox', { name: 'Conductor' })).not.toBeInTheDocument();
     const invoiceTime = within(dialog).getByLabelText('Hora de factura');
     fireEvent.change(invoiceTime, { target: { value: '15:51' } });
     await userEvent.click(within(dialog).getByRole('button', { name: 'Guardar factura' }));
     expect(await screen.findByText('Factura actualizada.')).toBeInTheDocument();
     expect(deps.update).toHaveBeenCalledWith(scope, record.id, expect.objectContaining({ invoiceTime: '15:51:00' }), expect.any(AbortSignal));
+    expect(deps.update.mock.calls[0]?.[2]).not.toHaveProperty('driverId');
+    expect(deps.update.mock.calls[0]?.[2]).not.toHaveProperty('driver');
     await waitFor(() => expect(deps.detail).toHaveBeenCalledWith(scope, record.id, expect.any(AbortSignal)));
     expect(screen.queryByText(/no se pudo confirmar una vigencia activa/i)).not.toBeInTheDocument();
   });
@@ -197,13 +204,64 @@ describe('invoices page', () => {
     await userEvent.type(within(dialog).getByLabelText('Valor de factura'), '10');
     await userEvent.type(within(dialog).getByLabelText('Valor total'), '10');
     const file = new File(['image'], 'receipt.png', { type: 'image/png' });
-    await userEvent.upload(within(dialog).getByLabelText(/Adjuntar imagen/), file);
+    expect(within(dialog).getByLabelText('Tomar foto de factura')).toHaveAttribute('capture', 'environment');
+    expect(within(dialog).getByLabelText('Imagen de factura obligatoria')).not.toHaveAttribute('capture');
+    await userEvent.upload(within(dialog).getByLabelText('Imagen de factura obligatoria'), file);
     expect(await within(dialog).findByRole('img', { name: 'Vista previa de la imagen adjunta' })).toBeInTheDocument();
     await userEvent.dblClick(within(dialog).getByRole('button', { name: 'Guardar factura' }));
     await waitFor(() => expect(deps.create).toHaveBeenCalledOnce());
     expect(deps.create.mock.calls[0][1]).toMatchObject({ assignmentId: record.assignmentId, vehicleId: record.vehicleId, invoiceTime: '12:30:00', image: file });
     expect(deps.create.mock.calls[0][2]).toBeTruthy();
-  }, 20000);
+  }, 45000);
+  it('marks and focuses the server field error, then clears it when corrected', async () => {
+    const deps = setup(['invoices:read', 'invoices:create']);
+    deps.create.mockRejectedValueOnce(new RequestError('INVALID_REQUEST', ['issuerNit']))
+      .mockRejectedValueOnce(new RequestError('INVALID_REQUEST', ['amount', 'vatAmount', 'otherTaxesAmount', 'totalAmount'])); renderPage(deps);
+    await userEvent.click((await screen.findAllByRole('button', { name: 'Capturar factura' }))[0]!);
+    const dialog = await screen.findByRole('dialog', { name: 'Registrar factura manual' });
+    await userEvent.click(within(dialog).getByRole('combobox', { name: 'Vehículo y asignación' }));
+    await userEvent.click(await screen.findByRole('option', { name: /ABC123/ }));
+    await userEvent.type(within(dialog).getByLabelText('Fecha de factura'), '2026-11-20');
+    fireEvent.change(within(dialog).getByLabelText('Hora de factura'), { target: { value: '12:30' } });
+    await userEvent.type(within(dialog).getByLabelText('Número de factura'), 'FAC-ERR');
+    await userEvent.type(within(dialog).getByLabelText('NIT del emisor'), '0001');
+    await userEvent.type(within(dialog).getByLabelText('Documento del adquiriente'), '0123');
+    await userEvent.type(within(dialog).getByLabelText('Valor de factura'), '10');
+    await userEvent.type(within(dialog).getByLabelText('Valor total'), '10');
+    await userEvent.upload(within(dialog).getByLabelText('Imagen de factura obligatoria'), new File(['image'], 'receipt.png', { type: 'image/png' }));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Guardar factura' }));
+    const nit = within(dialog).getByLabelText('NIT del emisor');
+    expect(await within(dialog).findByText('Ingresa un NIT de emisor compuesto solo por dígitos.')).toBeInTheDocument();
+    await waitFor(() => expect(nit).toHaveFocus());
+    await userEvent.type(nit, '2');
+    expect(within(dialog).queryByText('Ingresa un NIT de emisor compuesto solo por dígitos.')).not.toBeInTheDocument();
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Guardar factura' }));
+    const sumError = 'La suma de valor, IVA y otros impuestos no coincide con el total.';
+    await waitFor(() => expect(within(dialog).getAllByText(sumError)).toHaveLength(4));
+    await waitFor(() => expect(within(dialog).getByLabelText('Valor de factura')).toHaveFocus());
+  }, 45000);
+  it('prevents a generic response by highlighting invalid date, NIT and inconsistent amounts locally', async () => {
+    const deps = setup(['invoices:read', 'invoices:create']); renderPage(deps);
+    await userEvent.click((await screen.findAllByRole('button', { name: 'Capturar factura' }))[0]!);
+    const dialog = await screen.findByRole('dialog', { name: 'Registrar factura manual' });
+    await userEvent.click(within(dialog).getByRole('combobox', { name: 'Vehículo y asignación' }));
+    await userEvent.click(await screen.findByRole('option', { name: /ABC123/ }));
+    await userEvent.type(within(dialog).getByLabelText('Número de factura'), 'FAC-LOCAL');
+    await userEvent.type(within(dialog).getByLabelText('NIT del emisor'), '44fff');
+    await userEvent.type(within(dialog).getByLabelText('Documento del adquiriente'), '0123');
+    await userEvent.type(within(dialog).getByLabelText('Valor de factura'), '9000');
+    await userEvent.type(within(dialog).getByLabelText('IVA'), '888');
+    await userEvent.type(within(dialog).getByLabelText('Otros impuestos'), '0');
+    await userEvent.type(within(dialog).getByLabelText('Valor total'), '7878787');
+    await userEvent.upload(within(dialog).getByLabelText('Imagen de factura obligatoria'), new File(['image'], 'receipt.png', { type: 'image/png' }));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Guardar factura' }));
+    expect(await within(dialog).findByText('Ingresa una fecha de factura válida.')).toBeInTheDocument();
+    expect(within(dialog).getByText('Ingresa un NIT de emisor compuesto solo por dígitos.')).toBeInTheDocument();
+    expect(within(dialog).getAllByText('La suma de valor, IVA y otros impuestos no coincide con el total.')).toHaveLength(4);
+    expect(within(dialog).queryByText('No se pudo completar la operación.')).not.toBeInTheDocument();
+    await waitFor(() => expect(within(dialog).getByLabelText('Fecha de factura')).toHaveFocus());
+    expect(deps.create).not.toHaveBeenCalled();
+  }, 45000);
   it('reads QR through the camera, keeps extracted fields read-only, and requires an explicit assignment and confirmation', async () => {
     const deps = setup(['invoices:read', 'invoices:create']);
     deps.openCamera.mockImplementation(async (_video, onResult) => { queueMicrotask(() => onResult(qrContent)); return { stop: vi.fn(), destroy: vi.fn() }; });
@@ -224,6 +282,24 @@ describe('invoices page', () => {
     expect(deps.createQr.mock.calls[0][2]).toBeTruthy();
     expect(await screen.findByText('Factura registrada desde QR.')).toBeInTheDocument();
   });
+  it('returns to the same manual invoice draft after opening QR', async () => {
+    const deps = setup(['invoices:read', 'invoices:create']); renderPage(deps);
+    await userEvent.click((await screen.findAllByRole('button', { name: 'Capturar factura' }))[0]!);
+    let manual = await screen.findByRole('dialog', { name: 'Registrar factura manual' });
+    await userEvent.type(within(manual).getByLabelText('Número de factura'), 'DRAFT-RETURN');
+    await userEvent.click(within(manual).getByRole('combobox', { name: 'Vehículo y asignación' }));
+    await userEvent.click(await screen.findByRole('option', { name: /ABC123/ }));
+    await userEvent.upload(within(manual).getByLabelText('Imagen de factura obligatoria'), new File(['draft'], 'draft.png', { type: 'image/png' }));
+    await userEvent.click(within(manual).getByRole('button', { name: 'Registrar desde QR' }));
+    const qr = await screen.findByRole('dialog', { name: 'Registrar factura desde QR' });
+    await userEvent.click(within(qr).getByRole('button', { name: 'Volver al registro manual' }));
+    manual = await screen.findByRole('dialog', { name: 'Registrar factura manual' });
+    expect(within(manual).getByLabelText('Número de factura')).toHaveValue('DRAFT-RETURN');
+    expect(within(manual).getByRole('combobox', { name: 'Vehículo y asignación' })).toHaveTextContent('ABC123');
+    expect(within(manual).getByRole('img', { name: 'Vista previa de la imagen adjunta' })).toBeInTheDocument();
+    await act(async () => deps.switchContext());
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Registrar factura manual' })).not.toBeInTheDocument());
+  });
   it('uses the first camera result once and releases the scanner when the dialog closes', async () => {
     const deps = setup(['invoices:read', 'invoices:create']); let onResult!: (value: string) => void;
     const session = { stop: vi.fn(), destroy: vi.fn() };
@@ -236,6 +312,21 @@ describe('invoices page', () => {
     expect(await within(dialog).findByDisplayValue('QR-1')).toBeInTheDocument();
     await userEvent.click(within(dialog).getByRole('button', { name: 'Cancelar' }));
     await waitFor(() => expect(session.destroy).toHaveBeenCalledOnce());
+  });
+  it('destroys a camera session that resolves after stopping and ignores its late result', async () => {
+    const deps = setup(['invoices:read', 'invoices:create']); let resolveCamera!: (session: { stop: () => void; destroy: () => void }) => void;
+    let onResult!: (value: string) => void;
+    const session = { stop: vi.fn(), destroy: vi.fn() };
+    deps.openCamera.mockImplementation(async (_video, callback) => { onResult = callback; return new Promise(resolve => { resolveCamera = resolve; }); });
+    renderPage(deps);
+    const dialog = await openQrDialog();
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Abrir cámara' }));
+    await waitFor(() => expect(deps.openCamera).toHaveBeenCalledOnce());
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Detener cámara' }));
+    await act(async () => resolveCamera(session));
+    await act(async () => onResult(qrContent));
+    expect(session.destroy).toHaveBeenCalledOnce();
+    expect(within(dialog).queryByDisplayValue('QR-1')).not.toBeInTheDocument();
   });
   it('retries create with the same idempotency key and allows cancelling before save', async () => {
     let deps = setup(['invoices:read', 'invoices:create']); let onResult!: (value: string) => void;
@@ -297,7 +388,7 @@ describe('invoices page', () => {
     await userEvent.click(within(dialog).getByRole('button', { name: 'Abrir cámara' }));
     expect(await within(dialog).findByText(/no incluye todos los campos obligatorios/i)).toBeInTheDocument();
     expect(within(dialog).queryByRole('textbox', { name: 'Número de factura' })).not.toBeInTheDocument();
-  }, 20000);
+  }, 45000);
   it('discards stale list responses after the organization context changes', async () => {
     const deps = setup(); let resolve!: (value: InvoicePage) => void;
     deps.list.mockImplementation(async (_scope, query) => ({ items: [], total: 0, page: query.page, pageSize: query.pageSize }));

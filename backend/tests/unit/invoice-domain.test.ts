@@ -27,6 +27,20 @@ describe('invoice domain', () => {
     expect(() => createInvoice({ ...input, ownerSubject: 'attacker', thirdPartyId: 'f'.repeat(24), cufe: 'forged' } as never)).toThrow('INVALID_INVOICE');
   });
 
+  it('identifies the public fields responsible for NIT and total validation failures', () => {
+    expect(() => createInvoice({ ...input, invoiceDate: '' })).toThrow(expect.objectContaining({ code: 'INVALID_INVOICE', fields: ['invoiceDate'] }));
+    expect(() => createInvoice({ ...input, invoiceTime: '25:99:00' })).toThrow(expect.objectContaining({ code: 'INVALID_INVOICE', fields: ['invoiceTime'] }));
+    expect(() => createInvoice({ ...input, issuerNit: '900-123' })).toThrow(expect.objectContaining({
+      code: 'INVALID_INVOICE', fields: ['issuerNit'],
+    }));
+    expect(() => createInvoice({ ...input, totalAmount: '1.00' })).toThrow(expect.objectContaining({
+      code: 'INVOICE_TOTAL_MISMATCH', fields: ['amount', 'vatAmount', 'otherTaxesAmount', 'totalAmount'],
+    }));
+    expect(() => createInvoice({ ...input, amount: '0.001' })).toThrow(expect.objectContaining({
+      code: 'INVALID_INVOICE', fields: ['amount'],
+    }));
+  });
+
   it('validates monetary boundaries and creates a normalized business key', () => {
     expect(createInvoice({ ...input, amount: '0', vatAmount: '0', otherTaxesAmount: '0', totalAmount: '0' }).amounts.totalAmount).toBe('0.00');
     expect(() => createInvoice({ ...input, amount: '100000000000000', totalAmount: '100000000000000' })).toThrow('INVALID_INVOICE');

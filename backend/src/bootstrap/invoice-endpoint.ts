@@ -4,7 +4,7 @@ import { createInvoices } from '@/modules/invoices/application/invoices';
 import { createInvoiceAuthorizationPort } from '@/modules/invoices/application/invoice-authorization';
 import { invoiceResponse, type InvoiceOperation } from '@/modules/invoices/presentation/invoices';
 import { createMongoInvoiceAudit, createMongoInvoiceRepository } from '@/modules/invoices/infrastructure/mongodb/invoice-repository';
-import { createMongoInvoiceAssignmentAuthority } from '@/modules/fleet/infrastructure/mongodb/invoice-assignment-authority';
+import { createMongoInvoiceAssignmentAuthority, createMongoInvoiceDriverSummaryReader } from '@/modules/fleet/infrastructure/mongodb/invoice-assignment-authority';
 import { normalizeInvoiceImage } from '@/modules/invoices/infrastructure/images/normalize-image';
 import { createLocalInvoiceImageStorage } from '@/modules/invoices/infrastructure/images/local-image-storage';
 import type { InvoiceImageStoragePort } from '@/modules/invoices/application/invoice-ports';
@@ -39,6 +39,7 @@ export const invoiceImageStorage: InvoiceImageStoragePort = {
   async remove(reference) { return configuredStorage().remove(reference); },
 };
 const assignmentAuthority = createMongoInvoiceAssignmentAuthority(connect);
+const driverSummaries = createMongoInvoiceDriverSummaryReader(connect);
 const repository = createMongoInvoiceRepository(connect, (connection, session) => ({ policy: policyConfirmation(connection, session),
   authority: invoiceAuthorityConfirmation(connection, session), assignments: assignmentAuthority,
   editPolicy: { async confirm(input) { await parameterUseCases.confirm({ ...input, transactionContext: input.transactionContext }); } }, audit: createMongoInvoiceAudit(connection, session, createMongoAuditWriter(connection, session)) }),
@@ -48,6 +49,7 @@ const invoiceAuthorization = createInvoiceAuthorizationPort({ authorization, pol
 export function invoiceImageStorageCompanyId() { const env = readServerEnvironment(); if (!env.INVOICE_IMAGE_STORAGE_COMPANY_ID) throw new Error('CONFIGURATION_ERROR'); return env.INVOICE_IMAGE_STORAGE_COMPANY_ID; }
 
 export const invoices = createInvoices({ repository, authorization: invoiceAuthorization, assignments: assignmentAuthority, imageStorage: invoiceImageStorage,
+  driverSummaries,
   imageStorageCompanyId: invoiceImageStorageCompanyId,
   editPolicy: { async read(input) { return parameterUseCases.readEffective(input.thirdPartyId); } }, imageNormalizer: { normalize: normalizeInvoiceImage }, clock: { now: () => new Date() },
   ids: { next: () => new Types.ObjectId().toString() }, correlationId: { next: randomUUID },

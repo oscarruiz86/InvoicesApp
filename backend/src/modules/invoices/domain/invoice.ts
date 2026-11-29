@@ -81,28 +81,34 @@ export interface CreateInvoiceInput {
   readonly now: Date;
 }
 
+export type InvoiceValidationField = 'invoiceDate' | 'invoiceTime' | 'invoiceNumber' | 'issuerNit' | 'buyerDocument'
+  | 'amount' | 'vatAmount' | 'otherTaxesAmount' | 'totalAmount';
 export class InvoiceDomainError extends Error {
-  constructor(readonly code: 'INVALID_INVOICE' | 'INVOICE_TOTAL_MISMATCH') { super(code); }
+  readonly fields: readonly InvoiceValidationField[];
+  constructor(readonly code: 'INVALID_INVOICE' | 'INVOICE_TOTAL_MISMATCH', fields: readonly InvoiceValidationField[] = []) {
+    super(code);
+    this.fields = Object.freeze([...new Set(fields)]);
+  }
 }
 
 const idPattern = /^[a-f\d]{24}$/i;
 const validId = (value: unknown): value is string => typeof value === 'string' && idPattern.test(value);
 const validDate = (value: unknown): value is Date => value instanceof Date && Number.isFinite(value.getTime());
 
-function cleanText(value: unknown, max: number, code: 'INVALID_INVOICE' = 'INVALID_INVOICE'): string {
-  if (typeof value !== 'string') throw new InvoiceDomainError(code);
+function cleanText(value: unknown, max: number, field?: InvoiceValidationField): string {
+  if (typeof value !== 'string') throw new InvoiceDomainError('INVALID_INVOICE', field ? [field] : []);
   const result = value.normalize('NFC').trim();
-  if (!result || result.length > max || /[\u0000-\u001f\u007f]/.test(result)) throw new InvoiceDomainError(code);
+  if (!result || result.length > max || /[\u0000-\u001f\u007f]/.test(result)) throw new InvoiceDomainError('INVALID_INVOICE', field ? [field] : []);
   return result;
 }
 
 function normalizedInvoiceNumber(value: unknown): string {
-  return cleanText(value, 64).toLocaleUpperCase('es-CO');
+  return cleanText(value, 64, 'invoiceNumber').toLocaleUpperCase('es-CO');
 }
 
-function decimalToMinor(value: unknown): bigint {
+function decimalToMinor(value: unknown, field?: InvoiceValidationField): bigint {
   if (typeof value !== 'string' || !/^(?:0|[1-9]\d{0,13})(?:\.\d{1,2})?$/.test(value)) {
-    throw new InvoiceDomainError('INVALID_INVOICE');
+    throw new InvoiceDomainError('INVALID_INVOICE', field ? [field] : []);
   }
   const [whole, fraction = ''] = value.split('.');
   return BigInt(whole) * 100n + BigInt(fraction.padEnd(2, '0'));
@@ -141,11 +147,14 @@ function createInvoiceRecord(input: CreateInvoiceInput, enforceTotalMatch: boole
   const allowed = ['id', 'ownerSubject', 'thirdPartyId', 'assignmentId', 'driverId', 'vehicleId', 'vehiclePlate',
     'invoiceDate', 'invoiceTime', 'invoiceNumber', 'issuerNit', 'buyerDocument', 'amount', 'vatAmount',
     'otherTaxesAmount', 'totalAmount', 'imageId', 'captureChannel', 'now'];
-  if (!input || typeof input !== 'object' || Object.keys(input).some(key => !allowed.includes(key))
+  if (!input || typeof input !== 'object') throw new InvoiceDomainError('INVALID_INVOICE');
+  if (!validCalendarDate(input.invoiceDate)) throw new InvoiceDomainError('INVALID_INVOICE', ['invoiceDate']);
+  if (!validInvoiceTime(input.invoiceTime)) throw new InvoiceDomainError('INVALID_INVOICE', ['invoiceTime']);
+  if (Object.keys(input).some(key => !allowed.includes(key))
     || !validId(input.id) || !validId(input.thirdPartyId) || !validId(input.assignmentId)
     || !validId(input.driverId) || !validId(input.vehicleId)
     || typeof input.ownerSubject !== 'string' || input.ownerSubject.length < 1 || input.ownerSubject.length > 128
-    || !validDate(input.now) || !validCalendarDate(input.invoiceDate) || !validInvoiceTime(input.invoiceTime)
+    || !validDate(input.now)
     || input.captureChannel !== undefined && !['ONLINE', 'OFFLINE'].includes(input.captureChannel)
     || (input.vehiclePlate !== undefined && input.vehiclePlate !== null && (typeof input.vehiclePlate !== 'string' || input.vehiclePlate.length > 32))
     || (input.imageId !== undefined && input.imageId !== null && !validId(input.imageId))) {
@@ -153,14 +162,16 @@ function createInvoiceRecord(input: CreateInvoiceInput, enforceTotalMatch: boole
   }
 
   const invoiceNumber = normalizedInvoiceNumber(input.invoiceNumber);
-  if (!/^\d{1,20}$/.test(input.issuerNit)) throw new InvoiceDomainError('INVALID_INVOICE');
+  if (!/^\d{1,20}$/.test(input.issuerNit)) throw new InvoiceDomainError('INVALID_INVOICE', ['issuerNit']);
   const issuerNit = input.issuerNit;
-  const buyerDocument = cleanText(input.buyerDocument, 40);
-  const amountMinor = decimalToMinor(input.amount);
-  const vatMinor = decimalToMinor(input.vatAmount);
-  const otherTaxesMinor = decimalToMinor(input.otherTaxesAmount);
-  const totalMinor = decimalToMinor(input.totalAmount);
-  if (enforceTotalMatch && amountMinor + vatMinor + otherTaxesMinor !== totalMinor) throw new InvoiceDomainError('INVOICE_TOTAL_MISMATCH');
+  const buyerDocument = cleanText(input.buyerDocument, 40, 'buyerDocument');
+  const amountMinor = decimalToMinor(input.amount, 'amount');
+  const vatMinor = decimalToMinor(input.vatAmount, 'vatAmount');
+  const otherTaxesMinor = decimalToMinor(input.otherTaxesAmount, 'otherTaxesAmount');
+  const totalMinor = decimalToMinor(input.totalAmount, 'totalAmount');
+  if (enforceTotalMatch && amountMinor + vatMinor + otherTaxesMinor !== totalMinor) {
+    throw new InvoiceDomainError('INVOICE_TOTAL_MISMATCH', ['amount', 'vatAmount', 'otherTaxesAmount', 'totalAmount']);
+  }
 
   return {
     id: input.id.toLowerCase(), origin: 'MANUAL', captureChannel: input.captureChannel ?? 'ONLINE', ownerSubject: input.ownerSubject,
@@ -181,6 +192,6 @@ export function createInvoice(input: CreateInvoiceInput): Invoice {
 }
 
 export function normalizedInvoiceBusinessKey(issuerNit: string, invoiceNumber: string): string {
-  if (!/^\d{1,20}$/.test(issuerNit)) throw new InvoiceDomainError('INVALID_INVOICE');
+  if (!/^\d{1,20}$/.test(issuerNit)) throw new InvoiceDomainError('INVALID_INVOICE', ['issuerNit']);
   return `${issuerNit}:${normalizedInvoiceNumber(invoiceNumber)}`;
 }

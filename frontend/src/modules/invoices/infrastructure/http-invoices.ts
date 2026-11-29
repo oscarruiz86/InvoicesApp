@@ -12,7 +12,8 @@ const id = z.string().regex(/^[a-f0-9]{24}$/);
 const amounts = z.object({ amount: z.string().regex(/^\d{1,14}\.\d{2}$/), vatAmount: z.string().regex(/^\d{1,14}\.\d{2}$/),
   otherTaxesAmount: z.string().regex(/^\d{1,14}\.\d{2}$/), totalAmount: z.string().regex(/^\d{1,14}\.\d{2}$/) }).strict();
 const qrMetadata = z.object({ parserVersion: z.literal('invoice-key-value-v1'), contentHash: z.string().regex(/^[a-f0-9]{64}$/), cufe: z.string().regex(/^[a-f0-9]{96}$/).optional(), sourceUrl: z.string().url().optional() }).strict();
-const invoice = z.object({ id, origin: z.enum(['MANUAL', 'QR']), captureChannel: z.enum(['ONLINE', 'OFFLINE']), qrMetadata: qrMetadata.optional(), thirdPartyId: id, assignmentId: id, driverId: id, vehicleId: id,
+const invoice = z.object({ id, origin: z.enum(['MANUAL', 'QR']), captureChannel: z.enum(['ONLINE', 'OFFLINE']), qrMetadata: qrMetadata.optional(), thirdPartyId: id, assignmentId: id, driverId: id,
+  driver: z.object({ id, name: z.string().max(200).nullable() }).strict().optional(), vehicleId: id,
   vehiclePlate: z.string().max(32).nullable(), invoiceDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   invoiceTime: z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d$/), invoiceAtUtc: z.string().datetime(), invoiceNumber: z.string().min(1).max(64), issuerNit: z.string().regex(/^\d{1,20}$/),
   buyerDocument: z.string().min(1).max(40), amounts, version: z.number().int().positive(), createdAt: z.string().datetime(), updatedAt: z.string().datetime(),
