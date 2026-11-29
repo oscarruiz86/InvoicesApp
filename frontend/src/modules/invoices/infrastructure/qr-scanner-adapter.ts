@@ -43,8 +43,12 @@ export function createQrScannerAdapter(): QrDecoder {
         returnDetailedScanResult: true,
         preferredCamera: 'environment',
         maxScansPerSecond: 8,
-        highlightScanRegion: true,
-        highlightCodeOutline: true,
+        calculateScanRegion: element => {
+          const size = Math.floor(Math.min(element.videoWidth, element.videoHeight) * 2 / 3);
+          return { x: Math.floor((element.videoWidth - size) / 2), y: Math.floor((element.videoHeight - size) / 2), width: size, height: size, downScaledWidth: 400, downScaledHeight: 400 };
+        },
+        highlightScanRegion: false,
+        highlightCodeOutline: false,
       });
       try {
         await scanner.start();
@@ -53,7 +57,21 @@ export function createQrScannerAdapter(): QrDecoder {
         onError(error);
         throw error;
       }
-      return { stop: () => scanner.stop(), destroy: () => { scanner.stop(); scanner.destroy(); } };
+      const videoTrack = () => video.srcObject instanceof MediaStream ? video.srcObject.getVideoTracks()[0] : undefined;
+      const supportsTorch = (track?: MediaStreamTrack) => (track as unknown as { getCapabilities?: () => { torch?: boolean } } | undefined)?.getCapabilities?.().torch === true;
+      return {
+        stop: () => scanner.stop(),
+        destroy: () => { scanner.stop(); scanner.destroy(); },
+        supportsTorch: () => supportsTorch(videoTrack()),
+        async setTorch(enabled) {
+          const track = videoTrack();
+          if (!track?.applyConstraints || !supportsTorch(track)) return false;
+          try {
+            await track.applyConstraints({ advanced: [{ torch: enabled } as MediaTrackConstraintSet] });
+            return true;
+          } catch { return false; }
+        },
+      };
     },
 
     async decodeImage(file, signal) {
