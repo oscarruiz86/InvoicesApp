@@ -13,6 +13,7 @@ export interface ParsedInvoiceQr {
 
 const required = ['NumFac', 'FecFac', 'HorFac', 'NitFac', 'DocAdq', 'ValFac', 'ValIva', 'ValOtroIm', 'ValTolFac'] as const;
 const keys = new Set<string>([...required, 'CUFE', 'QRCode']);
+const aliases = new Map<string, string>([['ValTotalFac', 'ValTolFac']]);
 const decimal = /^(?:0|[1-9]\d{0,13})(?:\.\d{1,2})?$/;
 const dateValid = (value: string) => {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
@@ -34,7 +35,9 @@ export function parseInvoiceQr(content: unknown): ParsedInvoiceQr {
   if (/^https?:\/\/\S+$/i.test(normalized.trim())) throw new InvoiceQrError('QR_UNSUPPORTED');
   const values = new Map<string, string>();
   let standaloneSourceUrl: string | undefined;
-  for (const raw of normalized.split('\n')) {
+  const recordKeys = [...keys, ...aliases.keys()].join('|');
+  const records = normalized.split(new RegExp(`\\r?\\n|;(?=\\s*(?:${recordKeys})\\s*[=:])`, 'g'));
+  for (const raw of records) {
     const line = raw.trim(); if (!line) continue;
     if (/^https?:\/\//i.test(line)) {
       if (standaloneSourceUrl) throw new InvoiceQrError('QR_INVALID', ['QRCode']);
@@ -45,9 +48,10 @@ export function parseInvoiceQr(content: unknown): ParsedInvoiceQr {
     const at = equalsAt < 0 ? colonAt : colonAt < 0 ? equalsAt : Math.min(equalsAt, colonAt);
     if (at < 1) throw new InvoiceQrError('QR_INVALID');
     const key = line.slice(0, at).trim(), value = line.slice(at + 1).trim();
-    if (!keys.has(key)) throw new InvoiceQrError('QR_UNSUPPORTED', [key]);
-    if (values.has(key)) throw new InvoiceQrError('QR_INVALID', [key]);
-    values.set(key, value);
+    const canonicalKey = aliases.get(key) ?? key;
+    if (!keys.has(key) && !aliases.has(key)) throw new InvoiceQrError('QR_UNSUPPORTED', [key]);
+    if (values.has(canonicalKey)) throw new InvoiceQrError('QR_INVALID', [canonicalKey]);
+    values.set(canonicalKey, value);
   }
   if (!values.size && standaloneSourceUrl) throw new InvoiceQrError('QR_UNSUPPORTED');
   if (values.size === 1 && /^https?:\/\//i.test([...values.values()][0]!)) throw new InvoiceQrError('QR_UNSUPPORTED');
