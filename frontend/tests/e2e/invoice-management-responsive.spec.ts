@@ -4,9 +4,19 @@ import { test, expect } from '@playwright/test';
 
 const evidence = path.resolve('..', '.artifacts', 'invoice-management');
 
+async function emulateCoarsePointer(page: import('@playwright/test').Page) {
+  await page.addInitScript(() => {
+    const originalMatchMedia = window.matchMedia.bind(window);
+    window.matchMedia = (query: string) => query === '(pointer: coarse)'
+      ? { matches: true, media: query, onchange: null, addListener: () => {}, removeListener: () => {}, addEventListener: () => {}, removeEventListener: () => {}, dispatchEvent: () => false } as MediaQueryList
+      : originalMatchMedia(query);
+  });
+}
+
 for (const width of [360, 1280]) test(`invoice screens fit ${width}px and support keyboard use`, async ({ page }) => {
   await mkdir(evidence, { recursive: true });
   await page.setViewportSize({ width, height: 900 });
+  if (width <= 600) await emulateCoarsePointer(page);
   await page.goto('/tests/e2e/invoice-management-harness.html');
   await expect(page.getByRole('heading', { name: 'Facturas' })).toBeVisible();
   await expect(width <= 600 ? page.getByText('FAC-E2E-1').last() : page.getByText('FAC-E2E-1').first()).toBeVisible();
@@ -70,6 +80,7 @@ for (const width of [360, 1280]) test(`invoice screens fit ${width}px and suppor
 
 for (const width of [360, 1280]) test(`QR capture review and confirmation fit ${width}px`, async ({ page }) => {
   await page.setViewportSize({ width, height: 900 });
+  if (width <= 600) await emulateCoarsePointer(page);
   await page.goto('/tests/e2e/invoice-management-harness.html');
   await page.getByRole('button', { name: 'Capturar factura' }).first().click();
   const manualDialog = page.getByRole('dialog', { name: 'Registrar factura manual' });

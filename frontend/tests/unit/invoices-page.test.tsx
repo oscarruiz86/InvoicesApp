@@ -57,6 +57,12 @@ const renderPage = (deps: ReturnType<typeof setup>) => render(<InvoicesPage api=
   loadQrDecoder={deps.loadQrDecoder} offlineQueue={deps.offlineQueue} verifyCredential={deps.verifyCredential} />);
 function useMobileViewport() {
   const original = window.matchMedia;
+  window.matchMedia = vi.fn().mockImplementation((media: string) => ({ matches: media.includes('599.95px') || media.includes('pointer: coarse'), media,
+    addEventListener: vi.fn(), removeEventListener: vi.fn(), addListener: vi.fn(), removeListener: vi.fn(), dispatchEvent: vi.fn() }));
+  return () => { window.matchMedia = original; };
+}
+function useNarrowDesktopViewport() {
+  const original = window.matchMedia;
   window.matchMedia = vi.fn().mockImplementation((media: string) => ({ matches: media.includes('599.95px'), media,
     addEventListener: vi.fn(), removeEventListener: vi.fn(), addListener: vi.fn(), removeListener: vi.fn(), dispatchEvent: vi.fn() }));
   return () => { window.matchMedia = original; };
@@ -236,13 +242,17 @@ describe('invoices page', () => {
     } finally { restoreMatchMedia(); }
   });
   it('opens the file selector directly from the single image action on desktop', async () => {
-    const deps = setup(['invoices:read', 'invoices:create']); renderPage(deps);
-    await userEvent.click((await screen.findAllByRole('button', { name: 'Capturar factura' }))[0]!);
-    const form = await screen.findByRole('dialog', { name: 'Registrar factura manual' });
-    const fileInput = within(form).getByLabelText('Imagen de factura obligatoria');
-    const click = vi.spyOn(fileInput, 'click');
-    await userEvent.click(within(form).getByRole('button', { name: 'Adjuntar imagen *' }));
-    expect(click).toHaveBeenCalledOnce();
+    const restoreMatchMedia = useNarrowDesktopViewport();
+    try {
+      const deps = setup(['invoices:read', 'invoices:create']); renderPage(deps);
+      await userEvent.click((await screen.findAllByRole('button', { name: 'Capturar factura' }))[0]!);
+      const form = await screen.findByRole('dialog', { name: 'Registrar factura manual' });
+      const fileInput = within(form).getByLabelText('Imagen de factura obligatoria');
+      const click = vi.spyOn(fileInput, 'click');
+      await userEvent.click(within(form).getByRole('button', { name: 'Adjuntar imagen *' }));
+      expect(click).toHaveBeenCalledOnce();
+      expect(screen.queryByRole('dialog', { name: 'Adjuntar imagen de factura' })).not.toBeInTheDocument();
+    } finally { restoreMatchMedia(); }
   });
   it('marks and focuses the server field error, then clears it when corrected', async () => {
     const deps = setup(['invoices:read', 'invoices:create']);

@@ -132,6 +132,8 @@ export function InvoicesPage({ api, assignments, context, authorization, loadQrD
   const [query, setQuery] = useState<InvoiceQuery>({ page: 1, pageSize: 20, sort: 'invoiceDate', direction: 'desc' });
   const theme = useTheme();
   const mobileViewport = useMediaQuery(theme.breakpoints.down('sm'));
+  const coarsePointer = useMediaQuery('(pointer: coarse)');
+  const canCaptureFromCamera = mobileViewport && coarsePointer;
   const [draft, setDraft] = useState({ q: '', vehicleId: '', vehicleLabel: '', driverId: '', driverLabel: '', dateFrom: '', dateTo: '' });
   const [filterDraft, setFilterDraft] = useState(draft), [filtersOpen, setFiltersOpen] = useState(false);
   const [qrOpen, setQrOpen] = useState(false);
@@ -550,7 +552,7 @@ export function InvoicesPage({ api, assignments, context, authorization, loadQrD
       {safeSourceUrl(safeForm.invoice.qrMetadata?.sourceUrl) && <Box sx={{ minWidth: 0 }}><Typography variant="caption" color="text.secondary">Link de origen QR</Typography><Link href={safeSourceUrl(safeForm.invoice.qrMetadata?.sourceUrl)!} target="_blank" rel="noopener noreferrer" sx={{ display: 'block' }}>Ir a la DIAN</Link></Box>}
     </Box>}
     <Stack spacing={1}>
-      <Button variant="outlined" disabled={busy} aria-required={safeForm.mode === 'create'} onClick={() => mobileViewport ? setImageSourceOpen(true) : fileImageInput.current?.click()}>
+      <Button variant="outlined" disabled={busy} aria-required={safeForm.mode === 'create'} onClick={() => canCaptureFromCamera ? setImageSourceOpen(true) : fileImageInput.current?.click()}>
         Adjuntar imagen {safeForm.mode === 'create' ? '*' : '(opcional)'}
       </Button>
       <input ref={cameraImageInput} hidden type="file" accept="image/jpeg,image/png" capture="environment" aria-label="Tomar foto de factura" onChange={event => { field('image', event.target.files?.[0]); event.currentTarget.value = ''; }} />
@@ -796,7 +798,7 @@ export function InvoicesPage({ api, assignments, context, authorization, loadQrD
       <DialogTitle id="invoice-image-source-title">Adjuntar imagen de factura</DialogTitle>
       <DialogContent><Typography>¿Cómo quieres agregar la imagen?</Typography></DialogContent>
       <DialogActions sx={{ flexDirection: { xs: 'column', sm: 'row' }, alignItems: 'stretch', '& > :not(style)': { width: { xs: '100%', sm: 'auto' }, ml: { xs: '0 !important', sm: undefined } } }}>
-        <Button variant="outlined" onClick={() => { setImageSourceOpen(false); cameraImageInput.current?.click(); }}>Tomar foto</Button>
+        {canCaptureFromCamera && <Button variant="outlined" onClick={() => { setImageSourceOpen(false); cameraImageInput.current?.click(); }}>Tomar foto</Button>}
         <Button variant="outlined" onClick={() => { setImageSourceOpen(false); fileImageInput.current?.click(); }}>Seleccionar archivo</Button>
         <Button onClick={() => setImageSourceOpen(false)}>Cancelar</Button>
       </DialogActions>

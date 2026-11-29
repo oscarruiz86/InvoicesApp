@@ -4,7 +4,7 @@
 
 ### Requirement: Selección móvil del soporte manual
 
-El registro manual MUST presentar una única acción para adjuntar imagen. En móvil, activarla MUST preguntar si se desea tomar una foto o seleccionar un archivo; en escritorio MUST abrir directamente el selector de archivos. Ambas entradas MUST aceptar JPEG o PNG, aplicar las mismas validaciones y mostrar la misma previsualización antes de guardar.
+El registro manual MUST presentar una única acción para adjuntar imagen. En un viewport móvil con puntero táctil, activarla MUST preguntar si se desea tomar una foto o seleccionar un archivo; con puntero de escritorio MUST abrir directamente el selector de archivos, aunque la ventana sea estrecha. Ambas entradas MUST aceptar JPEG o PNG, aplicar las mismas validaciones y mostrar la misma previsualización antes de guardar.
 
 #### Scenario: Tomar foto desde el registro manual
 - **WHEN** un usuario móvil activa `Adjuntar imagen` y elige tomar una foto
@@ -15,8 +15,12 @@ El registro manual MUST presentar una única acción para adjuntar imagen. En m�
 - **THEN** puede seleccionar una imagen JPEG o PNG existente sin quedar forzado a abrir la cámara
 
 #### Scenario: Capturar soporte según viewport
-- **WHEN** se muestra el formulario manual en un viewport de escritorio
-- **THEN** se presenta una sola acción que abre directamente el selector de archivos; en móvil esa misma acción abre la elección entre cámara y archivos
+- **WHEN** se muestra el formulario manual en viewport móvil con puntero táctil o en escritorio
+- **THEN** se presenta una sola acción que ofrece cámara y archivos en móvil y abre directamente archivos en escritorio
+
+#### Scenario: Ventana estrecha con puntero de escritorio
+- **WHEN** se muestra el formulario en un viewport estrecho pero el dispositivo usa un puntero de escritorio
+- **THEN** la acción abre directamente el selector de archivos y no muestra la opción `Tomar foto`
 
 #### Scenario: Acciones del formulario en móvil
 - **WHEN** se muestra el pie del formulario manual en un viewport móvil

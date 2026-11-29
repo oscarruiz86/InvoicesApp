@@ -25,6 +25,7 @@
 - [ ] 3.8 Hacer que los botones del pie del formulario ocupen el ancho disponible en móvil; la verificación E2E responsive queda pendiente porque Playwright no finaliza la prueba en este entorno.
 - [x] 3.9 Alinear y ampliar a todo el ancho los botones de elección entre cámara, archivo y cancelar en el selector móvil de imagen.
 - [x] 3.10 Usar botones de ancho completo en la tarjeta móvil para consultar la factura y mostrar el chip `Editable` solo cuando permiso y elegibilidad autoricen editar.
+- [x] 3.11 Limitar la opción `Tomar foto` a viewport móvil con puntero táctil; con puntero de escritorio abrir directamente el selector de archivos incluso en ventanas estrechas.
 
 ## 4. Cámara QR y retorno al registro manual
 

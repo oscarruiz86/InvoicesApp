@@ -53,7 +53,7 @@ La suma inconsistente marcará valor, IVA, otros impuestos y total para mostrar 
 
 ### 4. Elegir el origen de una sola acción para la imagen
 
-El formulario presenta una sola acción `Adjuntar imagen`. En móvil, esta abre un diálogo breve para elegir `Tomar foto` (input con `capture="environment"`) o `Seleccionar archivo` (input sin `capture`). En escritorio abre directamente el selector de archivos. Ambos inputs aceptan JPEG o PNG y comparten la selección, previsualización y validación existentes.
+El formulario presenta una sola acción `Adjuntar imagen`. En viewport móvil con puntero táctil, esta abre un diálogo breve para elegir `Tomar foto` (input con `capture="environment"`) o `Seleccionar archivo` (input sin `capture`). Con puntero de escritorio abre directamente el selector de archivos, incluso si la ventana es estrecha, porque los navegadores de escritorio suelen tratar `capture` como selección de archivo y no iniciar una cámara. Ambos inputs aceptan JPEG o PNG y comparten la selección, previsualización y validación existentes.
 
 La elección explícita en móvil evita que dos acciones visibles parezcan requisitos simultáneos, y mantiene separadas las rutas de cámara y galería porque algunos navegadores fuerzan la cámara cuando se usa `capture`.
 
