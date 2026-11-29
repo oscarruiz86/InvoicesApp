@@ -42,16 +42,19 @@ export function InvoiceQrCapture({ open, api, loadDecoder, assignments, context,
 }) {
   useStore(context);
   const video = useRef<HTMLVideoElement>(null), session = useRef<QrCameraSession | null>(null), operation = useRef<AbortController | null>(null), cameraGeneration = useRef(0);
+  const attachmentCameraInput = useRef<HTMLInputElement | null>(null), attachmentFileInput = useRef<HTMLInputElement | null>(null);
   const theme = useTheme(), mobile = useMediaQuery(theme.breakpoints.down('sm'));
   const decoderPromise = useRef<ReturnType<QrDecoderLoader> | null>(null);
   const serial = useRef(0), idempotency = useRef<string | null>(null), decoded = useRef(false);
   const [cameraRequested, setCameraRequested] = useState(false), [busy, setBusy] = useState(false);
+  const [torchAvailable, setTorchAvailable] = useState(false), [torchEnabled, setTorchEnabled] = useState(false);
+  const [attachmentSourceOpen, setAttachmentSourceOpen] = useState(false);
   const [error, setError] = useState<string | null>(null), [preview, setPreview] = useState<InvoiceQrPreview | null>(null);
   const [qrContent, setQrContent] = useState(''), [assignmentId, setAssignmentId] = useState(''), [vehicleId, setVehicleId] = useState('');
   const [attachment, setAttachment] = useState<File | undefined>();
   const decoder = useCallback(() => decoderPromise.current ??= loadDecoder(), [loadDecoder]);
 
-  const closeCamera = useCallback(() => { ++cameraGeneration.current; operation.current?.abort(); session.current?.destroy(); session.current = null; setCameraRequested(false); setBusy(false); }, []);
+  const closeCamera = useCallback(() => { ++cameraGeneration.current; operation.current?.abort(); session.current?.destroy(); session.current = null; setCameraRequested(false); setBusy(false); setTorchAvailable(false); setTorchEnabled(false); }, []);
   const reset = useCallback(() => {
     ++serial.current; operation.current?.abort(); operation.current = null; closeCamera(); idempotency.current = null; decoded.current = false;
     setBusy(false); setError(null); setPreview(null); setQrContent(''); setAssignmentId(''); setVehicleId(''); setAttachment(undefined);
@@ -82,7 +85,7 @@ export function InvoiceQrCapture({ open, api, loadDecoder, assignments, context,
       if (!active || generation !== cameraGeneration.current || controller.signal.aborted || decoded.current) return;
       decoded.current = true; session.current?.stop(); setCameraRequested(false); setBusy(false); void reviewContent(content);
     }, cause => { if (active && !controller.signal.aborted) { setError(message(cause)); setCameraRequested(false); setBusy(false); } }))
-      .then(value => { if (!active || generation !== cameraGeneration.current || controller.signal.aborted) value.destroy(); else session.current = value; })
+      .then(value => { if (!active || generation !== cameraGeneration.current || controller.signal.aborted) value.destroy(); else { session.current = value; setTorchAvailable(value.supportsTorch?.() ?? false); setTorchEnabled(false); setBusy(false); } })
       .catch(cause => { if (active && !controller.signal.aborted) { setError(message(cause)); setCameraRequested(false); setBusy(false); } });
     return () => { active = false; controller.abort(); session.current?.destroy(); session.current = null; };
   }, [cameraRequested, decoder, open, reviewContent]);
@@ -145,6 +148,15 @@ export function InvoiceQrCapture({ open, api, loadDecoder, assignments, context,
     finally { capture.release(); if (request === serial.current) setBusy(false); }
   }
 
+  async function toggleTorch() {
+    const next = !torchEnabled;
+    if (!session.current?.setTorch || !(await session.current.setTorch(next))) {
+      setError('No se pudo cambiar la linterna. Comprueba que la cámara permita controlar el flash.');
+      return;
+    }
+    setTorchEnabled(next);
+  }
+
   const selected = assignments.find(item => item.id === assignmentId);
   const cameraUnavailableText = typeof window !== 'undefined' && window.isSecureContext ? 'Si la cámara no está disponible, selecciona una imagen.'
     : 'La cámara requiere HTTPS (o localhost en desarrollo). Puedes seleccionar una imagen local.';
@@ -152,24 +164,39 @@ export function InvoiceQrCapture({ open, api, loadDecoder, assignments, context,
   const field = (label: string, value: string) => <TextField key={label} label={label} value={value} fullWidth slotProps={{ input: { readOnly: true } }} />;
 
   return <Dialog open={open} onClose={() => { reset(); onClose(); }} fullScreen={mobile && cameraRequested} fullWidth maxWidth="md" aria-labelledby="invoice-qr-title"
-    sx={mobile && cameraRequested ? { '& .MuiDialogTitle-root': { pt: 'calc(16px + env(safe-area-inset-top))' }, '& .MuiDialogActions-root': { pb: 'calc(16px + env(safe-area-inset-bottom))' } } : undefined}>
+    slotProps={{ paper: { sx: mobile && cameraRequested ? { height: '100dvh', maxHeight: '100dvh', display: 'flex', flexDirection: 'column' } : undefined } }}
+    sx={mobile && cameraRequested ? { '& .MuiDialogTitle-root': { pt: 'calc(16px + env(safe-area-inset-top))' }, '& .MuiDialogContent-root': { flex: '1 1 auto', minHeight: 0, display: 'flex', flexDirection: 'column', p: 0 }, '& .MuiDialogActions-root': { display: 'none' } } : undefined}>
     <DialogTitle id="invoice-qr-title">Registrar factura desde QR</DialogTitle>
-    <DialogContent dividers>
-      <Stack spacing={2} sx={{ pt: 1 }}>
-        <Alert severity="info">Revisa los datos antes de confirmar. El QR no acredita autenticidad fiscal. No navegaremos a las URL que pueda contener.</Alert>
+    <DialogContent dividers sx={mobile && cameraRequested ? { display: 'flex', flexDirection: 'column', overflow: 'hidden' } : undefined}>
+      <Stack spacing={2} sx={mobile && cameraRequested ? { flex: '1 1 auto', minHeight: 0, height: '100%', pt: 0 } : { pt: 1 }}>
+        {!cameraRequested && <Alert severity="info">Revisa los datos antes de confirmar. El QR no acredita autenticidad fiscal. No navegaremos a las URL que pueda contener.</Alert>}
         {error && <Alert severity="error" role="alert">{error}</Alert>}
         {!preview && <>
-          <Typography>{cameraUnavailableText} La lectura solo acepta imágenes JPEG o PNG de hasta 5 MiB y 20 megapíxeles.</Typography>
-          {cameraRequested && <Box sx={{ bgcolor: 'common.black', borderRadius: 1, overflow: 'hidden', maxHeight: { xs: '55dvh', sm: 360 }, minHeight: { xs: '35dvh', sm: 0 } }}>
-            <Box component="video" ref={video} autoPlay playsInline muted aria-label="Vista de la cámara para leer el QR" sx={{ width: '100%', height: { xs: '55dvh', sm: 'auto' }, maxHeight: { xs: '55dvh', sm: 360 }, objectFit: 'contain' }} />
+          {!cameraRequested && <Typography>{cameraUnavailableText} La lectura solo acepta imágenes JPEG o PNG de hasta 5 MiB y 20 megapíxeles.</Typography>}
+          {cameraRequested && mobile && <Box sx={{ bgcolor: 'common.black', position: 'relative', overflow: 'hidden', borderRadius: 0, flex: '1 1 auto', minHeight: 0, width: '100%' }}>
+            <Box component="video" ref={video} autoPlay playsInline muted aria-label="Vista de la cámara para leer el QR" sx={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'contain' }} />
+            <Box sx={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', pointerEvents: 'none' }}>
+              <Box data-testid="qr-scan-frame" sx={{ width: 'min(66vw, 60dvh, 320px)', aspectRatio: '1', border: '3px solid', borderColor: 'warning.main', borderRadius: 2, boxShadow: '0 0 0 9999px rgba(0,0,0,.2)' }} />
+            </Box>
+            <Typography role="status" sx={{ position: 'absolute', top: 2, left: 2, right: 2, textAlign: 'center', p: 1, color: 'common.white', bgcolor: 'rgba(0,0,0,.55)' }}>Encuadra el código QR dentro del marco.</Typography>
+            <Stack spacing={1} sx={{ position: 'absolute', bottom: 'calc(16px + env(safe-area-inset-bottom))', left: 2, right: 2 }}>
+              {torchAvailable && <Button variant="contained" color="inherit" aria-pressed={torchEnabled} onClick={() => void toggleTorch()}>{torchEnabled ? 'Apagar linterna' : 'Encender linterna'}</Button>}
+              <Button variant="contained" onClick={closeCamera}>Detener cámara</Button>
+              {onBackToManual && <Button variant="contained" onClick={() => { reset(); onBackToManual(); }}>Volver al registro manual</Button>}
+            </Stack>
           </Box>}
-          <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
+          {cameraRequested && !mobile && <Box sx={{ bgcolor: 'common.black', borderRadius: 1, overflow: 'hidden', maxHeight: 360 }}>
+            <Box component="video" ref={video} autoPlay playsInline muted aria-label="Vista de la cámara para leer el QR" sx={{ width: '100%', maxHeight: 360, objectFit: 'contain' }} />
+          </Box>}
+          {cameraRequested && !mobile && <Typography role="status">Encuadra el código QR dentro de la cámara.</Typography>}
+          <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} sx={mobile && cameraRequested ? { display: 'none' } : undefined}>
             {!cameraRequested && <Button variant="contained" onClick={() => setCameraRequested(true)} disabled={busy}>Abrir cámara</Button>}
-            {cameraRequested && <Button variant="outlined" onClick={closeCamera}>Detener cámara</Button>}
-            <Button component="label" variant="outlined" disabled={busy}>Leer imagen local<input hidden type="file" accept="image/jpeg,image/png" aria-label="Imagen con código QR" onChange={event => { void chooseImage(event.target.files?.[0]); event.currentTarget.value = ''; }} /></Button>
-            {onBackToManual && <Button variant="outlined" color="primary" onClick={() => { reset(); onBackToManual(); }}>Volver al registro manual</Button>}
+            {cameraRequested && !mobile && <Button variant="outlined" onClick={closeCamera}>Detener cámara</Button>}
+            {cameraRequested && !mobile && torchAvailable && <Button variant="outlined" aria-pressed={torchEnabled} onClick={() => void toggleTorch()}>{torchEnabled ? 'Apagar linterna' : 'Encender linterna'}</Button>}
+            {!cameraRequested && <Button component="label" variant="outlined" disabled={busy}>Leer imagen local<input hidden type="file" accept="image/jpeg,image/png" aria-label="Imagen con código QR" onChange={event => { void chooseImage(event.target.files?.[0]); event.currentTarget.value = ''; }} /></Button>}
+            {onBackToManual && !cameraRequested && <Button variant="outlined" color="primary" onClick={() => { reset(); onBackToManual(); }}>Volver al registro manual</Button>}
           </Stack>
-          {busy && <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}><CircularProgress size={20} /><Typography>Procesando lectura…</Typography></Stack>}
+          {busy && !cameraRequested && <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}><CircularProgress size={20} /><Typography>Procesando lectura…</Typography></Stack>}
         </>}
         {qrContent && <>
         <Typography variant="h6">Revisa los datos leídos</Typography>
@@ -187,15 +214,28 @@ export function InvoiceQrCapture({ open, api, loadDecoder, assignments, context,
             {assignments.map(item => <MenuItem key={item.id} value={item.id}>{item.vehiclePlate ?? item.vehicleId} · {item.driver.name}</MenuItem>)}
           </TextField>
           {selected && <Typography variant="body2">Asignación seleccionada: {selected.status.toLowerCase()} desde {selected.startedAt.slice(0, 10)}.</Typography>}
-          <Button component="label" variant="outlined" disabled={busy}>Adjuntar imagen aparte (opcional)<input hidden type="file" accept="image/jpeg,image/png" aria-label="Adjunto opcional de la factura" onChange={event => setAttachment(event.target.files?.[0])} /></Button>
+          <Stack spacing={1}>
+            <Button variant="outlined" disabled={busy} onClick={() => mobile ? setAttachmentSourceOpen(true) : attachmentFileInput.current?.click()}>Adjuntar imagen aparte (opcional)</Button>
+            <input ref={attachmentCameraInput} hidden type="file" accept="image/jpeg,image/png" capture="environment" aria-label="Tomar foto adjunta de factura" onChange={event => { setAttachment(event.target.files?.[0]); event.currentTarget.value = ''; }} />
+            <input ref={attachmentFileInput} hidden type="file" accept="image/jpeg,image/png" aria-label="Adjunto opcional de la factura" onChange={event => { setAttachment(event.target.files?.[0]); event.currentTarget.value = ''; }} />
+          </Stack>
           {attachment && <Typography variant="body2">Adjunto seleccionado: {attachment.name}. La imagen leída no se adjuntó.</Typography>}
           <Button variant="text" disabled={busy} onClick={() => { reset(); }}>Descartar lectura y escanear otra</Button>
         </>}
       </Stack>
     </DialogContent>
-    <DialogActions sx={{ px: 3, pb: 2 }}>
+    <DialogActions sx={{ px: 3, pb: 2, flexDirection: { xs: 'column', sm: 'row' }, alignItems: 'stretch', '& > :not(style)': { width: { xs: '100%', sm: 'auto' }, ml: { xs: '0 !important', sm: undefined } } }}>
       <Button onClick={() => { reset(); onClose(); }}>Cancelar</Button>
       {qrContent && <Button variant="contained" onClick={() => void save()} disabled={busy || !assignmentId}>{busy ? 'Registrando…' : 'Confirmar registro'}</Button>}
     </DialogActions>
+    <Dialog open={attachmentSourceOpen} onClose={() => setAttachmentSourceOpen(false)} fullWidth maxWidth="xs" aria-labelledby="qr-attachment-source-title">
+      <DialogTitle id="qr-attachment-source-title">Adjuntar imagen aparte</DialogTitle>
+      <DialogContent><Typography>¿Cómo quieres agregar la imagen?</Typography></DialogContent>
+      <DialogActions sx={{ flexDirection: { xs: 'column', sm: 'row' }, alignItems: 'stretch', '& > :not(style)': { width: { xs: '100%', sm: 'auto' } } }}>
+        <Button variant="outlined" onClick={() => { setAttachmentSourceOpen(false); attachmentCameraInput.current?.click(); }}>Tomar foto</Button>
+        <Button variant="outlined" onClick={() => { setAttachmentSourceOpen(false); attachmentFileInput.current?.click(); }}>Seleccionar archivo</Button>
+        <Button onClick={() => setAttachmentSourceOpen(false)}>Cancelar</Button>
+      </DialogActions>
+    </Dialog>
   </Dialog>;
 }

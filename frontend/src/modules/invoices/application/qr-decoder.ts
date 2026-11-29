@@ -1,6 +1,8 @@
 export interface QrCameraSession {
   stop(): void;
   destroy(): void;
+  supportsTorch?(): boolean;
+  setTorch?(enabled: boolean): Promise<boolean>;
 }
 
 export interface QrDecoder {

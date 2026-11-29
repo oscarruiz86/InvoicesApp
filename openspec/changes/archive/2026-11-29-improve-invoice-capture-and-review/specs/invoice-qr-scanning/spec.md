@@ -22,48 +22,38 @@ La UI MUST ofrecer cámara e imagen local. La cámara inicia por acción explíc
 - **WHEN** el usuario vuelve a abrir la captura QR después de cerrarla durante una lectura
 - **THEN** inicia un estado limpio y puede abrir la cámara nuevamente sin reutilizar sesiones ni promesas obsoletas
 
-## ADDED Requirements
-
 ### Requirement: Cámara QR móvil a pantalla completa
 
-En un viewport móvil, la cámara QR MUST ocupar la pantalla completa mientras esté activa, respetar las áreas seguras del dispositivo y mantener visibles los controles para detenerla o volver. En viewport no móvil, la cámara MAY permanecer integrada en el diálogo sin cambiar el comportamiento de lectura.
+En un viewport móvil, la vista de cámara QR MUST ocupar el área disponible de pantalla mientras esté activa, centrar el marco de lectura sobre el video y mantener visibles los controles para detenerla o volver. Cuando el dispositivo exponga control de linterna, la UI MUST permitir encenderla y apagarla. En viewport no móvil, la cámara MAY permanecer integrada en el diálogo sin cambiar el comportamiento de lectura.
 
 #### Scenario: Abrir cámara en móvil
 - **WHEN** un usuario abre la cámara QR en un viewport móvil
 - **THEN** el video usa el área completa disponible y presenta controles accesibles por encima de la imagen
+- **AND** mientras la cámara está lista para escanear muestra una instrucción para encuadrar el QR, sin indicar que la lectura ya se está procesando
+- **AND** el marco de lectura queda centrado dentro del video y la linterna se puede alternar cuando la cámara lo soporta
 
 #### Scenario: Detener cámara móvil
 - **WHEN** el usuario detiene la cámara de pantalla completa sin haber leído un código
 - **THEN** se liberan los recursos y vuelve al diálogo QR en estado listo para cámara o imagen local
 
+#### Scenario: Mantener el foco durante captura de cámara
+- **WHEN** la cámara QR está activa
+- **THEN** solo se presentan las acciones propias de la captura activa, sin el botón para leer una imagen local
+
 #### Scenario: Código leído en pantalla completa
 - **WHEN** la cámara móvil obtiene una lectura única
 - **THEN** se cierra la superficie de cámara, se liberan sus recursos y se presenta la revisión del contenido en el diálogo QR
 
-### Requirement: Navegación entre registro QR y manual
+## ADDED Requirements
 
-El flujo QR MUST mostrar una acción explícita `Volver al registro manual`. Al activarla MUST cancelar cualquier trabajo QR, liberar la cámara y reabrir el formulario manual del mismo contexto, restaurando el borrador que existía antes de cambiar a QR cuando todavía sea válido.
+### Requirement: Selección del origen para adjunto opcional QR
 
-#### Scenario: Volver desde QR sin cámara activa
-- **WHEN** el usuario selecciona volver al registro manual desde el diálogo QR
-- **THEN** se cierra QR y aparece el formulario manual con su asignación, campos e imagen previamente seleccionados
+Después de revisar una lectura QR, el adjunto opcional MUST ofrecer una acción única. En móvil, activarla MUST permitir elegir cámara o archivo; en escritorio MUST abrir directamente el selector de archivos. El adjunto se mantiene independiente de la imagen que se usó para leer el QR.
 
-#### Scenario: Volver con cámara activa
-- **WHEN** el usuario selecciona volver al registro manual mientras la cámara QR está activa o procesando
-- **THEN** la lectura queda abortada, los tracks se detienen y el formulario manual se abre sin recibir resultados QR tardíos
+#### Scenario: Elegir origen del adjunto QR en móvil
+- **WHEN** el usuario selecciona adjuntar una imagen aparte en móvil
+- **THEN** puede elegir entre tomar una foto y seleccionar un archivo antes de que la imagen quede adjunta
 
-#### Scenario: Borrador invalidado por cambio de contexto
-- **WHEN** el tercero activo cambia antes de volver al registro manual
-- **THEN** no se restaura el borrador anterior y la interfaz exige iniciar un registro dentro del nuevo contexto
-
-### Requirement: Acción QR visible desde el formulario manual
-
-La acción `Registrar desde QR` MUST aparecer después de cancelar y antes de `Guardar factura`, con estilo de botón secundario y un icono reconocible. `Guardar factura` MUST ser la última acción.
-
-#### Scenario: Orden de acciones del formulario manual
-- **WHEN** el usuario abre el formulario de alta manual
-- **THEN** `Registrar desde QR` aparece antes de `Guardar factura` y guardar queda como última acción
-
-#### Scenario: Ubicación y estilo del retorno al formulario
-- **WHEN** se muestran las acciones para abrir la cámara o leer una imagen local
-- **THEN** `Volver al registro manual` aparece después de esas acciones como un botón delineado
+#### Scenario: Acciones de revisión QR en móvil
+- **WHEN** se muestra el pie de revisión y confirmación QR en un viewport móvil
+- **THEN** los botones visibles ocupan el ancho disponible del diálogo

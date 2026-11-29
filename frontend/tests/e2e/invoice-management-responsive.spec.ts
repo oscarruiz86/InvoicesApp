@@ -18,15 +18,32 @@ for (const width of [360, 1280]) test(`invoice screens fit ${width}px and suppor
     await expect(dialog.getByLabel(name)).toHaveAttribute('required', '');
   }
   await expect(dialog).toBeVisible();
-  const cameraButton = dialog.getByRole('button', { name: /Tomar foto/ });
-  if (width <= 600) await expect(cameraButton).toBeVisible();
-  else await expect(cameraButton).toBeHidden();
-  await expect(dialog.getByRole('button', { name: /Elegir archivo/ })).toBeVisible();
-  const actions = await dialog.getByRole('button').allTextContents();
+  const attachButton = dialog.getByRole('button', { name: /Adjuntar imagen/ });
+  await expect(attachButton).toBeVisible();
+  if (width <= 600) {
+    await attachButton.click();
+    const sourceDialog = page.getByRole('dialog', { name: 'Adjuntar imagen de factura' });
+    await expect(sourceDialog.getByRole('button', { name: 'Tomar foto' })).toBeVisible();
+    await expect(sourceDialog.getByRole('button', { name: 'Seleccionar archivo' })).toBeVisible();
+    await sourceDialog.getByRole('button', { name: 'Cancelar' }).click();
+  } else {
+    await expect(dialog.getByRole('button', { name: /Tomar foto|Elegir archivo/ })).toHaveCount(0);
+  }
+  await expect(dialog.getByRole('button', { name: 'Registrar desde QR' })).toBeVisible();
+  const actions = await dialog.locator('.MuiDialogActions-root').getByRole('button').allTextContents();
   expect(actions.indexOf('Registrar desde QR')).toBeLessThan(actions.indexOf('Guardar factura'));
   expect(actions.at(-1)).toBe('Guardar factura');
   const footerActions = await dialog.locator('.MuiDialogActions-root').getByRole('button').allTextContents();
   expect(footerActions.indexOf('Registrar desde QR')).toBeLessThan(footerActions.indexOf('Guardar factura'));
+  if (width <= 600) {
+    for (const button of await dialog.locator('.MuiDialogActions-root').getByRole('button').all()) {
+      const [buttonWidth, availableWidth] = await button.evaluate(element => {
+        const parent = element.parentElement!, style = getComputedStyle(parent);
+        return [element.getBoundingClientRect().width, parent.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)];
+      });
+      expect(Math.abs(buttonWidth! - availableWidth!)).toBeLessThan(2);
+    }
+  }
   await page.keyboard.press('Tab');
   expect(await page.evaluate(() => document.activeElement?.closest('[role="dialog"]') !== null)).toBe(true);
   await page.keyboard.press('Escape');
@@ -45,6 +62,7 @@ for (const width of [360, 1280]) test(`QR capture review and confirmation fit ${
   await page.keyboard.press('Tab');
   expect(await page.evaluate(() => document.activeElement?.closest('[role="dialog"]') !== null)).toBe(true);
   await page.getByRole('button', { name: 'Abrir cámara' }).click();
+  await expect(dialog.getByRole('button', { name: 'Leer imagen local' })).toHaveCount(0);
   if (width <= 600) await expect(dialog).toHaveClass(/MuiDialog-paperFullScreen/);
   else await expect(dialog).not.toHaveClass(/MuiDialog-paperFullScreen/);
   await expect(dialog.getByRole('textbox', { name: 'Número de factura' })).toHaveValue('QR-E2E-1');
@@ -52,7 +70,23 @@ for (const width of [360, 1280]) test(`QR capture review and confirmation fit ${
   await dialog.getByLabel('Vehículo y asignación').click();
   await page.getByRole('option', { name: /ABC123/ }).click();
   await expect(dialog.getByRole('textbox', { name: 'Número de factura' })).toHaveAttribute('readonly');
+  if (width <= 600) {
+    await dialog.getByRole('button', { name: 'Adjuntar imagen aparte (opcional)' }).click();
+    const attachmentSource = page.getByRole('dialog', { name: 'Adjuntar imagen aparte' });
+    await expect(attachmentSource.getByRole('button', { name: 'Tomar foto' })).toBeVisible();
+    await expect(attachmentSource.getByRole('button', { name: 'Seleccionar archivo' })).toBeVisible();
+    await attachmentSource.getByRole('button', { name: 'Seleccionar archivo' }).click();
+  }
   await dialog.getByLabel('Adjunto opcional de la factura').setInputFiles({ name: 'adjunto.png', mimeType: 'image/png', buffer: Buffer.from('separate attachment') });
+  if (width <= 600) {
+    for (const button of await dialog.locator('.MuiDialogActions-root').getByRole('button').all()) {
+      const [buttonWidth, availableWidth] = await button.evaluate(element => {
+        const parent = element.parentElement!, style = getComputedStyle(parent);
+        return [element.getBoundingClientRect().width, parent.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)];
+      });
+      expect(Math.abs(buttonWidth! - availableWidth!)).toBeLessThan(2);
+    }
+  }
   await dialog.getByRole('button', { name: 'Confirmar registro' }).dblclick();
   await expect(dialog).toBeHidden();
   await expect(page.getByText('Factura registrada desde QR.')).toBeVisible();

@@ -51,11 +51,13 @@ El formulario guardará `fieldErrors` por clave de `FormValues`, además del avi
 
 La suma inconsistente marcará valor, IVA, otros impuestos y total para mostrar la relación completa. El foco irá a valor por ser el primero visualmente. Este mecanismo se compartirá entre alta y edición, sin reemplazar la validación autoritativa del servidor.
 
-### 4. Separar las dos intenciones de selección de imagen móvil
+### 4. Elegir el origen de una sola acción para la imagen
 
-El formulario manual mostrará dos controles respaldados por inputs independientes: `Tomar foto`, con `accept="image/jpeg,image/png"` y `capture="environment"`, y `Elegir archivo`, con el mismo `accept` y sin `capture`. Ambos pasarán el archivo por la misma selección, previsualización y validación existente. En escritorio se conservará al menos la acción de archivo y se podrá mostrar cámara cuando el navegador la soporte.
+El formulario presenta una sola acción `Adjuntar imagen`. En móvil, esta abre un diálogo breve para elegir `Tomar foto` (input con `capture="environment"`) o `Seleccionar archivo` (input sin `capture`). En escritorio abre directamente el selector de archivos. Ambos inputs aceptan JPEG o PNG y comparten la selección, previsualización y validación existentes.
 
-Un único input con `capture` se descarta porque algunos navegadores móviles fuerzan cámara y ocultan archivos, mientras otros ignoran el atributo.
+La elección explícita en móvil evita que dos acciones visibles parezcan requisitos simultáneos, y mantiene separadas las rutas de cámara y galería porque algunos navegadores fuerzan la cámara cuando se usa `capture`.
+
+El pie del formulario usa botones de ancho completo en móvil para facilitar su accionamiento táctil; en escritorio conservan ancho automático.
 
 ### 5. Tratar la cámara QR como una sesión con generación propia
 

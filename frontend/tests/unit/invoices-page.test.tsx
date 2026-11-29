@@ -55,6 +55,12 @@ function setup(permissions: readonly string[] = ['invoices:read'], roles: readon
 const qrContent = 'NumFac=QR-1\nFecFac=2026-11-20\nHorFac=12:30:00\nNitFac=0001\nDocAdq=0123\nValFac=10\nValIva=0\nValOtroIm=0\nValTolFac=10';
 const renderPage = (deps: ReturnType<typeof setup>) => render(<InvoicesPage api={deps.api} assignments={deps.assignments} context={deps.context} authorization={deps.authorization}
   loadQrDecoder={deps.loadQrDecoder} offlineQueue={deps.offlineQueue} verifyCredential={deps.verifyCredential} />);
+function useMobileViewport() {
+  const original = window.matchMedia;
+  window.matchMedia = vi.fn().mockImplementation((media: string) => ({ matches: media.includes('599.95px'), media,
+    addEventListener: vi.fn(), removeEventListener: vi.fn(), addListener: vi.fn(), removeListener: vi.fn(), dispatchEvent: vi.fn() }));
+  return () => { window.matchMedia = original; };
+}
 async function openQrDialog() {
   await userEvent.click((await screen.findAllByRole('button', { name: 'Capturar factura' }))[0]!);
   const manualDialog = await screen.findByRole('dialog', { name: 'Registrar factura manual' });
@@ -193,6 +199,7 @@ describe('invoices page', () => {
     const deps = setup(['invoices:read', 'invoices:create']); renderPage(deps);
     await userEvent.click((await screen.findAllByRole('button', { name: 'Capturar factura' }))[0]!);
     const dialog = await screen.findByRole('dialog', { name: 'Registrar factura manual' });
+    expect(within(dialog).queryByText(/la fecha comercial no habilita asignaciones históricas/i)).not.toBeInTheDocument();
     await waitFor(() => expect(deps.listAssignments).toHaveBeenCalled());
     await userEvent.click(within(dialog).getByRole('combobox', { name: 'Vehículo y asignación' }));
     await userEvent.click(await screen.findByRole('option', { name: /ABC123/ }));
@@ -213,6 +220,30 @@ describe('invoices page', () => {
     expect(deps.create.mock.calls[0][1]).toMatchObject({ assignmentId: record.assignmentId, vehicleId: record.vehicleId, invoiceTime: '12:30:00', image: file });
     expect(deps.create.mock.calls[0][2]).toBeTruthy();
   }, 45000);
+  it('offers one image action and asks for camera or file on mobile', async () => {
+    const restoreMatchMedia = useMobileViewport();
+    try {
+      const deps = setup(['invoices:read', 'invoices:create']); renderPage(deps);
+      await userEvent.click((await screen.findAllByRole('button', { name: 'Capturar factura' }))[0]!);
+      const form = await screen.findByRole('dialog', { name: 'Registrar factura manual' });
+      expect(within(form).getByRole('button', { name: 'Adjuntar imagen *' })).toBeInTheDocument();
+      expect(within(form).queryByRole('button', { name: /Tomar foto|Elegir archivo/ })).not.toBeInTheDocument();
+      await userEvent.click(within(form).getByRole('button', { name: 'Adjuntar imagen *' }));
+      const source = await screen.findByRole('dialog', { name: 'Adjuntar imagen de factura' });
+      expect(within(source).getByRole('button', { name: 'Tomar foto' })).toBeInTheDocument();
+      expect(within(source).getByRole('button', { name: 'Seleccionar archivo' })).toBeInTheDocument();
+      await userEvent.click(within(source).getByRole('button', { name: 'Cancelar' }));
+    } finally { restoreMatchMedia(); }
+  });
+  it('opens the file selector directly from the single image action on desktop', async () => {
+    const deps = setup(['invoices:read', 'invoices:create']); renderPage(deps);
+    await userEvent.click((await screen.findAllByRole('button', { name: 'Capturar factura' }))[0]!);
+    const form = await screen.findByRole('dialog', { name: 'Registrar factura manual' });
+    const fileInput = within(form).getByLabelText('Imagen de factura obligatoria');
+    const click = vi.spyOn(fileInput, 'click');
+    await userEvent.click(within(form).getByRole('button', { name: 'Adjuntar imagen *' }));
+    expect(click).toHaveBeenCalledOnce();
+  });
   it('marks and focuses the server field error, then clears it when corrected', async () => {
     const deps = setup(['invoices:read', 'invoices:create']);
     deps.create.mockRejectedValueOnce(new RequestError('INVALID_REQUEST', ['issuerNit']))
@@ -301,17 +332,45 @@ describe('invoices page', () => {
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Registrar factura manual' })).not.toBeInTheDocument());
   });
   it('uses the first camera result once and releases the scanner when the dialog closes', async () => {
-    const deps = setup(['invoices:read', 'invoices:create']); let onResult!: (value: string) => void;
-    const session = { stop: vi.fn(), destroy: vi.fn() };
-    deps.openCamera.mockImplementation(async (_video, callback) => { onResult = callback; return session; });
-    renderPage(deps);
-    const dialog = await openQrDialog();
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Abrir cámara' }));
-    await waitFor(() => expect(deps.openCamera).toHaveBeenCalledOnce());
-    await act(async () => { onResult(qrContent); onResult('second code must be ignored'); });
-    expect(await within(dialog).findByDisplayValue('QR-1')).toBeInTheDocument();
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Cancelar' }));
-    await waitFor(() => expect(session.destroy).toHaveBeenCalledOnce());
+    const restoreMatchMedia = useMobileViewport();
+    try {
+      const deps = setup(['invoices:read', 'invoices:create']); let onResult!: (value: string) => void;
+      const session = { stop: vi.fn(), destroy: vi.fn(), supportsTorch: () => true, setTorch: vi.fn(async () => true) };
+      deps.openCamera.mockImplementation(async (_video, callback) => { onResult = callback; return session; });
+      renderPage(deps);
+      const dialog = await openQrDialog();
+      await userEvent.click(within(dialog).getByRole('button', { name: 'Abrir cámara' }));
+      await waitFor(() => expect(deps.openCamera).toHaveBeenCalledOnce());
+      expect(dialog).toHaveClass('MuiDialog-paperFullScreen');
+      expect(within(dialog).queryByRole('button', { name: 'Leer imagen local' })).not.toBeInTheDocument();
+      expect(within(dialog).getByTestId('qr-scan-frame')).toBeInTheDocument();
+      expect(await within(dialog).findByRole('status')).toHaveTextContent('Encuadra el código QR dentro del marco.');
+      expect(within(dialog).queryByText('Procesando lectura…')).not.toBeInTheDocument();
+      await userEvent.click(within(dialog).getByRole('button', { name: 'Encender linterna' }));
+      expect(session.setTorch).toHaveBeenCalledWith(true);
+      expect(within(dialog).getByRole('button', { name: 'Apagar linterna' })).toBeInTheDocument();
+      await act(async () => { onResult(qrContent); onResult('second code must be ignored'); });
+      expect(await within(dialog).findByDisplayValue('QR-1')).toBeInTheDocument();
+      await userEvent.click(within(dialog).getByRole('button', { name: 'Cancelar' }));
+      await waitFor(() => expect(session.destroy).toHaveBeenCalledOnce());
+    } finally { restoreMatchMedia(); }
+  });
+  it('asks how to add the optional QR attachment on mobile', async () => {
+    const restoreMatchMedia = useMobileViewport();
+    try {
+      const deps = setup(['invoices:read', 'invoices:create']); renderPage(deps);
+      const dialog = await openQrDialog();
+      await userEvent.upload(within(dialog).getByLabelText('Imagen con código QR'), new File(['QR'], 'qr.png', { type: 'image/png' }));
+      await within(dialog).findByDisplayValue('QR-1');
+      await userEvent.click(within(dialog).getByRole('combobox', { name: 'Vehículo y asignación' }));
+      await userEvent.click(await screen.findByRole('option', { name: /ABC123/ }));
+      await userEvent.click(within(dialog).getByRole('button', { name: 'Adjuntar imagen aparte (opcional)' }));
+      const source = await screen.findByRole('dialog', { name: 'Adjuntar imagen aparte' });
+      expect(within(source).getByRole('button', { name: 'Tomar foto' })).toBeInTheDocument();
+      expect(within(source).getByRole('button', { name: 'Seleccionar archivo' })).toBeInTheDocument();
+      expect(within(dialog).getByLabelText('Tomar foto adjunta de factura')).toHaveAttribute('capture', 'environment');
+      await userEvent.click(within(source).getByRole('button', { name: 'Cancelar' }));
+    } finally { restoreMatchMedia(); }
   });
   it('destroys a camera session that resolves after stopping and ignores its late result', async () => {
     const deps = setup(['invoices:read', 'invoices:create']); let resolveCamera!: (session: { stop: () => void; destroy: () => void }) => void;
@@ -323,6 +382,7 @@ describe('invoices page', () => {
     await userEvent.click(within(dialog).getByRole('button', { name: 'Abrir cámara' }));
     await waitFor(() => expect(deps.openCamera).toHaveBeenCalledOnce());
     await userEvent.click(within(dialog).getByRole('button', { name: 'Detener cámara' }));
+    expect(within(dialog).getByRole('button', { name: 'Leer imagen local' })).toBeInTheDocument();
     await act(async () => resolveCamera(session));
     await act(async () => onResult(qrContent));
     expect(session.destroy).toHaveBeenCalledOnce();
