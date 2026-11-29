@@ -1,5 +1,6 @@
 import { Types, type ClientSession, type Connection } from 'mongoose';
 import type { InvoiceAssignmentAuthority, InvoiceAssignmentFacts } from '../../application/assignment-ports';
+import type { InvoiceDriverSummaryReader } from '@/modules/invoices/application/invoice-ports';
 
 const validId = (value: string) => /^[a-f0-9]{24}$/.test(value);
 export class InvoiceAssignmentAuthorityError extends Error {
@@ -140,6 +141,27 @@ export function createMongoInvoiceAssignmentAuthority(connect: () => Promise<Con
         await thirdParties.updateOne({ _id: thirdParty._id, status: 'ACTIVE', revision: thirdParty.revision }, { $inc: { mutationFence: 1 } }, { session }),
       ];
       if (fences.some(result => result.modifiedCount !== 1)) throw new InvoiceAssignmentAuthorityError('ASSIGNMENT_VERSION_CONFLICT');
+    },
+  };
+}
+
+export function createMongoInvoiceDriverSummaryReader(connect: () => Promise<Connection>): InvoiceDriverSummaryReader {
+  return {
+    async readMany(input) {
+      const references = [...new Map(input.references.map(reference => [`${reference.assignmentId}:${reference.driverId}`, reference])).values()];
+      if (!validId(input.thirdPartyId) || references.length > 100
+        || references.some(reference => !validId(reference.assignmentId) || !validId(reference.driverId))) return [];
+      if (!references.length) return [];
+      try {
+        const connection = await connect();
+        const rows = await connection.collection('vehicle_assignments').find({ thirdPartyId: input.thirdPartyId,
+          $or: references.map(reference => ({ _id: new Types.ObjectId(reference.assignmentId), driverId: reference.driverId })) })
+          .project({ _id: 1, driverId: 1, driverName: 1 }).toArray();
+        return rows.flatMap(row => row._id instanceof Types.ObjectId && typeof row.driverId === 'string' && validId(row.driverId)
+          ? [{ assignmentId: row._id.toString(), driverId: row.driverId,
+            name: typeof row.driverName === 'string' && row.driverName.trim() ? row.driverName.normalize('NFC').trim() : null }]
+          : []);
+      } catch { return []; }
     },
   };
 }

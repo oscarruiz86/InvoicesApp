@@ -14163,6 +14163,34 @@
               },
               "message": {
                 "type": "string"
+              },
+              "fields": {
+                "type": "array",
+                "description": "Campos públicos corregibles asociados a INVALID_REQUEST; se omite para errores sin campo.",
+                "uniqueItems": true,
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "assignmentId",
+                    "vehicleId",
+                    "invoiceDate",
+                    "invoiceTime",
+                    "invoiceNumber",
+                    "issuerNit",
+                    "buyerDocument",
+                    "amount",
+                    "vatAmount",
+                    "otherTaxesAmount",
+                    "totalAmount",
+                    "qrContent"
+                  ]
+                },
+                "example": [
+                  "amount",
+                  "vatAmount",
+                  "otherTaxesAmount",
+                  "totalAmount"
+                ]
               }
             },
             "required": [
@@ -16149,8 +16177,7 @@
           "version",
           "createdAt",
           "updatedAt",
-          "imageUrl",
-          "origin"
+          "imageUrl"
         ],
         "properties": {
           "id": {
@@ -16183,6 +16210,16 @@
           "driverId": {
             "type": "string",
             "pattern": "^[a-f0-9]{24}$"
+          },
+          "driver": {
+            "type": "object",
+            "additionalProperties": false,
+            "description": "Resumen presentable del conductor histórico; se omite en despliegues anteriores.",
+            "required": ["id", "name"],
+            "properties": {
+              "id": { "type": "string", "pattern": "^[a-f0-9]{24}$" },
+              "name": { "type": ["string", "null"], "maxLength": 200 }
+            }
           },
           "vehicleId": {
             "type": "string",

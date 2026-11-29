@@ -5,6 +5,7 @@ import { Alert, Box, Button, CssBaseline, Stack, ThemeProvider, Typography } fro
 import { theme } from '@/shared/theme/theme';
 import { AppLayout } from '@/shared/components/app-layout';
 import { ErrorBoundary } from '@/shared/components/error-boundary';
+import { OfflinePreparationIndicator } from '@/shared/components/offline-preparation-indicator';
 import { HomePage } from '@/modules/home/presentation/home-page';
 import { LandingPage } from '@/modules/home/presentation/landing-page';
 import type { HealthStore } from '@/modules/home/presentation/health-store';
@@ -148,8 +149,7 @@ function OfflinePreparationLifecycle({ authentication, authorization, context, i
     return () => { unsubAuth(); unsubAuthz(); unsubContext(); coordinator.dispose(); };
   }, [assignments, authentication, authorization, context, invoices, offlineQueue, publicJwks, verifyCredential]);
   if (snapshot.state === 'idle' || !authorization?.getState().snapshot?.roles.includes('DRIVER')) return null;
-  const label = snapshot.state === 'preparing' ? 'Preparando captura offline…' : snapshot.state === 'ready' ? `Captura offline lista · ${snapshot.assignments} asignaciones` : snapshot.state === 'expired' ? 'Credencial offline vencida' : 'Captura offline no disponible';
-  return <Alert severity={snapshot.state === 'ready' ? 'success' : snapshot.state === 'preparing' ? 'info' : 'warning'} role="status" sx={{ mb: 1 }} action={snapshot.state !== 'ready' ? <Button color="inherit" size="small" onClick={() => retry.current()}>Reintentar</Button> : undefined}>{label}{snapshot.expiresAt ? ` · válida hasta ${new Date(snapshot.expiresAt).toLocaleString('es-CO')}` : ''} · {snapshot.pending} pendientes{snapshot.persistent === false ? ' · almacenamiento no persistente' : ''}</Alert>;
+  return <OfflinePreparationIndicator snapshot={snapshot} onRetry={() => retry.current()} />;
 }
 
 function AuthorizationConnectivityNotice({ authorization }: { readonly authorization: AuthorizationStore }) {

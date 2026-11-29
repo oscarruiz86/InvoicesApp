@@ -340,6 +340,7 @@ it('rejects QR creation when its own many-to-many assignment closes after previe
     const facts = await assignments.readOwnActive(input); signalRead(); await continueRead; return facts;
   } };
   const useCases = createInvoices({ repository, imageStorage, imageStorageCompanyId: () => '0'.repeat(24), authorization: { authorize: async () => owner.authority }, assignments: guardedAssignments,
+    driverSummaries: { readMany: async ({ references }) => references.map(reference => ({ ...reference, name: 'Integration driver' })) },
     editPolicy: { read: async () => ({ state: 'UNAVAILABLE' as const }) }, imageNormalizer: { normalize: async () => { throw new Error('unused'); } },
     clock: { now: () => new Date(serverNow) }, ids: { next: () => new mongoose.Types.ObjectId().toString() }, correlationId: { next: randomUUID },
     qrContentHasher: { sha256: () => 'a'.repeat(64) } });
@@ -362,6 +363,7 @@ it('rejects QR creation when the driver membership is revoked after parsing but 
     const facts = await assignments.readOwnActive(input); signalRead(); await continueRead; return facts;
   } };
   const useCases = createInvoices({ repository, imageStorage, imageStorageCompanyId: () => '0'.repeat(24), authorization: { authorize: async () => owner.authority }, assignments: guardedAssignments,
+    driverSummaries: { readMany: async ({ references }) => references.map(reference => ({ ...reference, name: 'Integration driver' })) },
     editPolicy: { read: async () => ({ state: 'UNAVAILABLE' as const }) }, imageNormalizer: { normalize: async () => { throw new Error('unused'); } },
     clock: { now: () => new Date(serverNow) }, ids: { next: () => new mongoose.Types.ObjectId().toString() }, correlationId: { next: randomUUID },
     qrContentHasher: { sha256: () => 'a'.repeat(64) } });

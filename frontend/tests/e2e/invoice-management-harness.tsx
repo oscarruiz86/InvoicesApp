@@ -27,7 +27,7 @@ const record: InvoiceDto = { id: 'abcdef0123456789abcdef01', origin: 'MANUAL', c
   driverId: 'abcdef0123456789abcdef03', vehicleId: 'abcdef0123456789abcdef04', vehiclePlate: 'ABC123', invoiceDate: '2026-11-20', invoiceTime: '12:30:00',
   invoiceAtUtc: '2026-11-20T17:30:00.000Z', invoiceNumber: 'FAC-E2E-1', issuerNit: '900123456', buyerDocument: '900654321',
   amounts: { amount: '100.00', vatAmount: '19.00', otherTaxesAmount: '0.00', totalAmount: '119.00' }, version: 1,
-  createdAt: '2026-11-20T12:00:00.000Z', updatedAt: '2026-11-20T12:00:00.000Z', imageUrl: null };
+  createdAt: '2026-11-20T12:00:00.000Z', updatedAt: '2026-11-20T12:00:00.000Z', imageUrl: '/api/invoices/image' };
 const qrContent = 'NumFac=QR-E2E-1\nFecFac=2026-11-20\nHorFac=12:30:00\nNitFac=900123456\nDocAdq=900654321\nValFac=100\nValIva=19\nValOtroIm=0\nValTolFac=119';
 const qrInvoice: InvoiceDto = { ...record, origin: 'QR', invoiceNumber: 'QR-E2E-1', qrMetadata: { parserVersion: 'invoice-key-value-v1', contentHash: 'a'.repeat(64) } };
 const offlineSubmission = { id: 'c'.repeat(24), thirdPartyId: 'b'.repeat(24), origin: 'MANUAL' as const, assignmentId: 'd'.repeat(24), vehicleId: 'e'.repeat(24),
@@ -49,9 +49,9 @@ const api: InvoiceApi = { issueOfflineCredential: async () => ({ credential: '',
       : input.action === 'LINK_DUPLICATE' ? 'LINKED' as const : 'SYNCHRONIZED' as const, resolutionReason: input.reason };
   },
   list: async (_scope, query) => ({ items: query.page === 1 ? [{ ...record, editability: { available: true, reason: null } }] : [], total: 1, page: query.page, pageSize: query.pageSize }),
-  detail: async () => ({ invoice: record, editability: { available: false, reason: 'EDIT_POLICY_UNAVAILABLE' } }), create: async () => record, update: async () => record, image: async () => new Blob(),
+  detail: async () => ({ invoice: record, editability: { available: false, reason: 'EDIT_POLICY_UNAVAILABLE' } }), create: async () => record, update: async () => record, image: async () => new Blob(['<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10" fill="red"/></svg>'], { type: 'image/svg+xml' }),
   createQr: async () => qrInvoice };
-const qrDecoder: QrDecoder = { openCamera: async (_video, onResult) => { queueMicrotask(() => onResult(qrContent)); return { stop: () => {}, destroy: () => {} }; }, decodeImage: async () => qrContent };
+const qrDecoder: QrDecoder = { openCamera: async (_video, onResult) => { const timer = window.setTimeout(() => onResult(qrContent), 250); return { stop: () => window.clearTimeout(timer), destroy: () => window.clearTimeout(timer) }; }, decodeImage: async () => qrContent };
 const assignment = { id: record.assignmentId, thirdPartyId: record.thirdPartyId, vehicleId: record.vehicleId, vehiclePlate: record.vehiclePlate!,
   driver: { id: record.driverId, name: 'Conductor de prueba' }, status: 'ACTIVE' as const, startedAt: record.createdAt, endedAt: null, version: 1 };
 const assignments: AssignmentApi = { listAssignments: async () => ({ items: [assignment], total: 1, page: 1, pageSize: 100 }),

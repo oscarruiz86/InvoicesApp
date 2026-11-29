@@ -4,7 +4,7 @@ import { InvoiceQrError, parseInvoiceQr } from '../domain/invoice-qr';
 import { evaluateInvoiceEditWindow, type InvoiceEditPolicy } from '../domain/edit-window';
 import type { InvoiceAssignmentConfirmationPort, InvoiceAuthorizationPort, InvoiceClock, InvoiceCorrelationId,
   InvoiceEditPolicyReader, InvoiceIds, InvoiceImageInput, InvoiceListQuery, InvoiceRepositoryPort, InvoiceImageStoragePort,
-  InvoiceImageReference, PreparedInvoiceImage, InvoiceImageContent } from './invoice-ports';
+  InvoiceImageReference, PreparedInvoiceImage, InvoiceImageContent, InvoiceDriverSummaryReader } from './invoice-ports';
 import type { InvoiceImageNormalizer } from './invoice-ports';
 import type { InvoiceAssignmentFacts } from '@/modules/fleet/application/assignment-ports';
 
@@ -14,7 +14,11 @@ export type InvoiceUseCaseErrorCode = 'INVALID_REQUEST' | 'FORBIDDEN' | 'RESOURC
   | 'EDIT_POLICY_UNAVAILABLE' | 'INVOICE_AUDIT_UNAVAILABLE' | 'IMAGE_REQUIRED' | 'QR_INVALID' | 'QR_INCOMPLETE' | 'QR_UNSUPPORTED' | 'QR_IMMUTABLE'
   | 'ASSIGNMENT_HISTORICAL_INTERVAL_INVALID';
 export class InvoiceUseCaseError extends Error {
-  constructor(readonly code: InvoiceUseCaseErrorCode) { super(code); }
+  readonly fields: readonly string[];
+  constructor(readonly code: InvoiceUseCaseErrorCode, fields: readonly string[] = []) {
+    super(code);
+    this.fields = Object.freeze([...new Set(fields)]);
+  }
 }
 export interface CreateInvoiceCommand {
   readonly thirdPartyId: string; readonly assignmentId: string; readonly vehicleId: string;
@@ -25,7 +29,7 @@ export interface CreateInvoiceCommand {
 export interface CreateQrInvoiceCommand { readonly thirdPartyId: string; readonly assignmentId: string; readonly vehicleId: string;
   readonly qrContent: string; readonly image?: InvoiceImageInput }
 export interface InvoiceDetailsView {
-  readonly invoice: Invoice;
+  readonly invoice: Invoice & { readonly driver: { readonly id: string; readonly name: string | null } };
   readonly editability: { readonly available: boolean; readonly reason: 'PERMISSION_INSUFFICIENT' | 'EDIT_POLICY_UNAVAILABLE' | 'EDIT_WINDOW_CLOSED' | 'QR_IMMUTABLE' | null };
 }
 
@@ -46,7 +50,7 @@ export function validateInvoiceListQuery(input: InvoiceListQuery): void {
 }
 function mapError(error: unknown): InvoiceUseCaseError {
   if (error instanceof InvoiceUseCaseError) return error;
-  if (error instanceof InvoiceDomainError) return new InvoiceUseCaseError('INVALID_REQUEST');
+  if (error instanceof InvoiceDomainError) return new InvoiceUseCaseError('INVALID_REQUEST', error.fields);
   const code = error && typeof error === 'object' && 'code' in error ? String(error.code) : error instanceof Error ? error.message : '';
   if (['FORBIDDEN', 'AUTHORIZATION_UNAVAILABLE', 'RESOURCE_NOT_FOUND', 'ASSIGNMENT_NOT_ELIGIBLE', 'ASSIGNMENT_EVIDENCE_UNAVAILABLE',
     'INVOICE_DUPLICATE', 'IDEMPOTENCY_CONFLICT', 'INVOICE_VERSION_CONFLICT', 'EDIT_WINDOW_CLOSED', 'EDIT_POLICY_UNAVAILABLE',
@@ -63,9 +67,19 @@ export function createInvoices(deps: {
   readonly repository: InvoiceRepositoryPort; readonly authorization: InvoiceAuthorizationPort;
   readonly imageStorage: InvoiceImageStoragePort; readonly imageStorageCompanyId: () => string;
   readonly assignments: InvoiceAssignmentConfirmationPort; readonly editPolicy: InvoiceEditPolicyReader;
+  readonly driverSummaries: InvoiceDriverSummaryReader;
   readonly imageNormalizer: InvoiceImageNormalizer; readonly clock: InvoiceClock; readonly ids: InvoiceIds; readonly correlationId: InvoiceCorrelationId;
   readonly qrContentHasher: { sha256(content: string): string };
 }) {
+  async function driverMap(invoices: readonly Invoice[]): Promise<Map<string, string | null>> {
+    const references = invoices.map(invoice => ({ assignmentId: invoice.assignmentId, driverId: invoice.driverId }));
+    const summaries = await deps.driverSummaries.readMany({ thirdPartyId: invoices[0]?.thirdPartyId ?? '', references });
+    return new Map(summaries.map(summary => [`${summary.assignmentId}:${summary.driverId}`, summary.name]));
+  }
+  async function withDriver<T extends Invoice>(invoice: T): Promise<T & { readonly driver: { readonly id: string; readonly name: string | null } }> {
+    const names = await driverMap([invoice]);
+    return { ...invoice, driver: { id: invoice.driverId, name: names.get(`${invoice.assignmentId}:${invoice.driverId}`) ?? null } };
+  }
   async function prepareImage(image: InvoiceImageInput & { readonly id: string }, invoice: Invoice, previousReference?: InvoiceImageReference): Promise<PreparedInvoiceImage> {
     const prepared = await deps.imageStorage.prepare({ image, companyId: deps.imageStorageCompanyId(), thirdPartyId: invoice.thirdPartyId,
       vehicleId: invoice.vehicleId, invoiceId: invoice.id, ...(previousReference ? { previousReference } : {}) });
@@ -96,22 +110,24 @@ export function createInvoices(deps: {
       const scoped = receipt.roles.includes('DRIVER') ? { ...input, ownerSubject: actor.subject } : input;
       try {
         const page = await deps.repository.list(scoped);
+        const driverNames = await driverMap(page.items);
+        const driver = (invoice: Invoice) => ({ id: invoice.driverId, name: driverNames.get(`${invoice.assignmentId}:${invoice.driverId}`) ?? null });
         let updateAllowed = false;
         try { await authorize(actor, input.thirdPartyId, 'invoices:update'); updateAllowed = true; }
         catch (error) { const mapped = mapError(error); if (mapped.code !== 'FORBIDDEN') throw mapped; }
-        if (!updateAllowed) return { ...page, items: page.items.map(invoice => ({ invoice, editability: { available: false, reason: 'PERMISSION_INSUFFICIENT' as const } })), page: input.page, pageSize: input.pageSize };
-        if (receipt.roles.includes('THIRD_PARTY_ADMIN')) return { ...page, items: page.items.map(invoice => ({ invoice, editability: { available: true, reason: null } })), page: input.page, pageSize: input.pageSize };
+        if (!updateAllowed) return { ...page, items: page.items.map(invoice => ({ invoice, driver: driver(invoice), editability: { available: false, reason: 'PERMISSION_INSUFFICIENT' as const } })), page: input.page, pageSize: input.pageSize };
+        if (receipt.roles.includes('THIRD_PARTY_ADMIN')) return { ...page, items: page.items.map(invoice => ({ invoice, driver: driver(invoice), editability: { available: true, reason: null } })), page: input.page, pageSize: input.pageSize };
         const manuals = page.items.filter(invoice => invoice.origin === 'MANUAL');
         const policyEvidence = manuals.length
           ? await deps.editPolicy.read({ thirdPartyId: input.thirdPartyId }).catch(() => ({ state: 'UNAVAILABLE' as const }))
           : null;
         const items = page.items.map(invoice => {
-          if (invoice.origin === 'QR') return { invoice, editability: { available: false, reason: 'QR_IMMUTABLE' as const } };
-          if (!policyEvidence || policyEvidence.state === 'UNAVAILABLE') return { invoice, editability: { available: false, reason: 'EDIT_POLICY_UNAVAILABLE' as const } };
+          if (invoice.origin === 'QR') return { invoice, driver: driver(invoice), editability: { available: false, reason: 'QR_IMMUTABLE' as const } };
+          if (!policyEvidence || policyEvidence.state === 'UNAVAILABLE') return { invoice, driver: driver(invoice), editability: { available: false, reason: 'EDIT_POLICY_UNAVAILABLE' as const } };
           const window = evaluateInvoiceEditWindow({ createdAt: invoice.createdAt, now: deps.clock.now(), policy: policyEvidence.policy });
-          if (window === 'POLICY_UNAVAILABLE') return { invoice, editability: { available: false, reason: 'EDIT_POLICY_UNAVAILABLE' as const } };
-          if (window === 'CLOSED') return { invoice, editability: { available: false, reason: 'EDIT_WINDOW_CLOSED' as const } };
-          return { invoice, editability: { available: true, reason: null } };
+          if (window === 'POLICY_UNAVAILABLE') return { invoice, driver: driver(invoice), editability: { available: false, reason: 'EDIT_POLICY_UNAVAILABLE' as const } };
+          if (window === 'CLOSED') return { invoice, driver: driver(invoice), editability: { available: false, reason: 'EDIT_WINDOW_CLOSED' as const } };
+          return { invoice, driver: driver(invoice), editability: { available: true, reason: null } };
         });
         return { ...page, items, page: input.page, pageSize: input.pageSize };
       }
@@ -126,18 +142,19 @@ export function createInvoices(deps: {
         const invoice = await deps.repository.find({ id: input.id, thirdPartyId: input.thirdPartyId,
           ...(driverOnly ? { ownerSubject: actor.subject } : {}) });
         if (!invoice) throw new InvoiceUseCaseError('RESOURCE_NOT_FOUND');
+        const invoiceWithDriver = await withDriver(invoice);
         let updateAllowed = false;
         try { await authorize(actor, input.thirdPartyId, 'invoices:update'); updateAllowed = true; }
         catch (error) { const mapped = mapError(error); if (mapped.code !== 'FORBIDDEN') throw mapped; }
-        if (!updateAllowed) return { invoice, editability: { available: false, reason: 'PERMISSION_INSUFFICIENT' as const } } satisfies InvoiceDetailsView;
-        if (receipt.roles.includes('THIRD_PARTY_ADMIN')) return { invoice, editability: { available: true, reason: null } } satisfies InvoiceDetailsView;
-        if (invoice.origin === 'QR') return { invoice, editability: { available: false, reason: 'QR_IMMUTABLE' as const } } satisfies InvoiceDetailsView;
+        if (!updateAllowed) return { invoice: invoiceWithDriver, editability: { available: false, reason: 'PERMISSION_INSUFFICIENT' as const } } satisfies InvoiceDetailsView;
+        if (receipt.roles.includes('THIRD_PARTY_ADMIN')) return { invoice: invoiceWithDriver, editability: { available: true, reason: null } } satisfies InvoiceDetailsView;
+        if (invoice.origin === 'QR') return { invoice: invoiceWithDriver, editability: { available: false, reason: 'QR_IMMUTABLE' as const } } satisfies InvoiceDetailsView;
         const policyEvidence = await deps.editPolicy.read({ thirdPartyId: input.thirdPartyId }).catch(() => ({ state: 'UNAVAILABLE' as const }));
-        if (policyEvidence.state === 'UNAVAILABLE') return { invoice, editability: { available: false, reason: 'EDIT_POLICY_UNAVAILABLE' as const } } satisfies InvoiceDetailsView;
+        if (policyEvidence.state === 'UNAVAILABLE') return { invoice: invoiceWithDriver, editability: { available: false, reason: 'EDIT_POLICY_UNAVAILABLE' as const } } satisfies InvoiceDetailsView;
         const window = evaluateInvoiceEditWindow({ createdAt: invoice.createdAt, now: deps.clock.now(), policy: policyEvidence.policy });
-        if (window === 'POLICY_UNAVAILABLE') return { invoice, editability: { available: false, reason: 'EDIT_POLICY_UNAVAILABLE' as const } } satisfies InvoiceDetailsView;
-        if (window === 'CLOSED') return { invoice, editability: { available: false, reason: 'EDIT_WINDOW_CLOSED' as const } } satisfies InvoiceDetailsView;
-        return { invoice, editability: { available: true, reason: null } } satisfies InvoiceDetailsView;
+        if (window === 'POLICY_UNAVAILABLE') return { invoice: invoiceWithDriver, editability: { available: false, reason: 'EDIT_POLICY_UNAVAILABLE' as const } } satisfies InvoiceDetailsView;
+        if (window === 'CLOSED') return { invoice: invoiceWithDriver, editability: { available: false, reason: 'EDIT_WINDOW_CLOSED' as const } } satisfies InvoiceDetailsView;
+        return { invoice: invoiceWithDriver, editability: { available: true, reason: null } } satisfies InvoiceDetailsView;
       } catch (error) { throw mapError(error); }
     },
     async image(actor: AuthenticatedActor, input: { readonly id: string; readonly thirdPartyId: string }) {
@@ -178,7 +195,7 @@ export function createInvoices(deps: {
             actorSubject: actor.subject, idempotencyKey, requestHash, authority: receipt, assignment, correlationId: deps.correlationId.next(),
             ...(offlineSubmission ? { offlineSubmission } : {}) });
           await finishImage(prepared, created.id === invoice.id);
-          return created;
+          return withDriver(created);
         } catch (error) { await finishImage(prepared, false); throw mapError(error); }
       } catch (error) { throw mapError(error); }
     },
@@ -227,7 +244,7 @@ export function createInvoices(deps: {
           offlineSubmission: { id: exception.submissionId, expectedVersion: exception.expectedVersion,
             resolution: { action: 'APPROVE_CLOSED_ASSIGNMENT', reason: exception.reason.trim() } } });
         await finishImage(prepared, created.id === invoice.id);
-        return created;
+        return withDriver(created);
       } catch (error) { await finishImage(prepared, false); throw mapError(error); }
     },
     async previewQr(actor: AuthenticatedActor, input: { readonly thirdPartyId: string; readonly qrContent: string }) {
@@ -262,7 +279,7 @@ export function createInvoices(deps: {
             actorSubject: actor.subject, idempotencyKey, requestHash, authority: receipt, assignment, correlationId: deps.correlationId.next(),
             ...(offlineSubmission ? { offlineSubmission } : {}) });
           await finishImage(prepared, created.id === invoice.id);
-          return created;
+          return withDriver(created);
         } catch (error) { await finishImage(prepared, false); throw mapError(error); }
       } catch (error) { if (error instanceof InvoiceQrError) throw new InvoiceUseCaseError(error.code as InvoiceUseCaseErrorCode); throw mapError(error); }
     },
@@ -303,7 +320,7 @@ export function createInvoices(deps: {
         const changed = current.invoiceDate !== next.invoiceDate || current.invoiceTime !== next.invoiceTime || current.invoiceNumber !== next.invoiceNumber
           || current.issuerNit !== next.issuerNit || current.buyerDocument !== next.buyerDocument || current.imageId !== next.imageId
           || JSON.stringify(current.amounts) !== JSON.stringify(next.amounts);
-        if (!changed) return current;
+        if (!changed) return withDriver(current);
         const versioned: Invoice = { ...next, version: current.version + 1, createdAt: current.createdAt };
         let previousReference: InvoiceImageReference | undefined;
         let prepared: PreparedInvoiceImage | undefined;
@@ -319,7 +336,7 @@ export function createInvoices(deps: {
             ...(prepared && imagePayload ? { image: { id: imagePayload.id, reference: prepared.reference } } : {}), ...(policy ? { editPolicy: policy } : {}), actorSubject: actor.subject,
             expectedVersion: input.expectedVersion, authority: receipt, correlationId: deps.correlationId.next() });
           await finishImage(prepared, true);
-          return updated;
+          return withDriver(updated);
         } catch (error) { await finishImage(prepared, false); throw error; }
       } catch (error) { throw mapError(error); }
     },

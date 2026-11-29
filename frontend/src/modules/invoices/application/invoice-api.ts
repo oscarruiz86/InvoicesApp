@@ -4,6 +4,7 @@ export interface InvoiceAmounts { readonly amount: string; readonly vatAmount: s
 export interface InvoiceDto {
   readonly id: string; readonly origin: 'MANUAL' | 'QR'; readonly captureChannel: 'ONLINE' | 'OFFLINE'; readonly qrMetadata?: { readonly parserVersion: 'invoice-key-value-v1'; readonly contentHash: string; readonly cufe?: string; readonly sourceUrl?: string };
   readonly thirdPartyId: string; readonly assignmentId: string; readonly driverId: string;
+  readonly driver?: { readonly id: string; readonly name: string | null };
   readonly vehicleId: string; readonly vehiclePlate: string | null; readonly invoiceDate: string; readonly invoiceTime: string; readonly invoiceAtUtc: string;
   readonly invoiceNumber: string; readonly issuerNit: string; readonly buyerDocument: string; readonly amounts: InvoiceAmounts;
   readonly version: number; readonly createdAt: string; readonly updatedAt: string; readonly imageUrl: string | null;

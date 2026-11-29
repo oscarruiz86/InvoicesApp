@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useStore } from 'zustand';
-import { Alert, Box, Button, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, MenuItem, Stack, TextField, Typography } from '@mui/material';
+import { Alert, Box, Button, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, MenuItem, Stack, TextField, Typography, useMediaQuery, useTheme } from '@mui/material';
 import type { ContextStore } from '@/modules/organization-context/presentation/context-store';
 import type { AssignmentApi } from '@/modules/fleet/application/fleet-api';
 import type { InvoiceApi, InvoiceQrPreview } from '../application/invoice-api';
@@ -34,14 +34,15 @@ function message(error: unknown): string {
   return 'No se pudo leer el QR. Comprueba la cámara o selecciona una imagen local.';
 }
 
-export function InvoiceQrCapture({ open, api, loadDecoder, assignments, context, onClose, onSaved, offlineCredentialPublicJwks, offlineQueue, verifyCredential, initialAssignment }: {
+export function InvoiceQrCapture({ open, api, loadDecoder, assignments, context, onClose, onBackToManual, onSaved, offlineCredentialPublicJwks, offlineQueue, verifyCredential, initialAssignment }: {
   readonly open: boolean; readonly api: InvoiceApi; readonly loadDecoder: QrDecoderLoader; readonly assignments: readonly Assignment[];
-  readonly context: ContextStore; readonly onClose: () => void; readonly onSaved: () => void; readonly offlineCredentialPublicJwks?: readonly OfflineCredentialPublicJwk[];
+  readonly context: ContextStore; readonly onClose: () => void; readonly onBackToManual?: () => void; readonly onSaved: () => void; readonly offlineCredentialPublicJwks?: readonly OfflineCredentialPublicJwk[];
   readonly offlineQueue: OfflineInvoiceQueuePort; readonly verifyCredential: OfflineCredentialVerifier;
   readonly initialAssignment?: { readonly assignmentId: string; readonly vehicleId: string };
 }) {
   useStore(context);
-  const video = useRef<HTMLVideoElement>(null), session = useRef<QrCameraSession | null>(null), operation = useRef<AbortController | null>(null);
+  const video = useRef<HTMLVideoElement>(null), session = useRef<QrCameraSession | null>(null), operation = useRef<AbortController | null>(null), cameraGeneration = useRef(0);
+  const theme = useTheme(), mobile = useMediaQuery(theme.breakpoints.down('sm'));
   const decoderPromise = useRef<ReturnType<QrDecoderLoader> | null>(null);
   const serial = useRef(0), idempotency = useRef<string | null>(null), decoded = useRef(false);
   const [cameraRequested, setCameraRequested] = useState(false), [busy, setBusy] = useState(false);
@@ -50,7 +51,7 @@ export function InvoiceQrCapture({ open, api, loadDecoder, assignments, context,
   const [attachment, setAttachment] = useState<File | undefined>();
   const decoder = useCallback(() => decoderPromise.current ??= loadDecoder(), [loadDecoder]);
 
-  const closeCamera = useCallback(() => { session.current?.destroy(); session.current = null; setCameraRequested(false); }, []);
+  const closeCamera = useCallback(() => { ++cameraGeneration.current; operation.current?.abort(); session.current?.destroy(); session.current = null; setCameraRequested(false); setBusy(false); }, []);
   const reset = useCallback(() => {
     ++serial.current; operation.current?.abort(); operation.current = null; closeCamera(); idempotency.current = null; decoded.current = false;
     setBusy(false); setError(null); setPreview(null); setQrContent(''); setAssignmentId(''); setVehicleId(''); setAttachment(undefined);
@@ -74,14 +75,14 @@ export function InvoiceQrCapture({ open, api, loadDecoder, assignments, context,
 
   useEffect(() => {
     if (!open || !cameraRequested || !video.current) return;
-    const element = video.current, controller = new AbortController(); operation.current?.abort(); operation.current = controller;
+    const element = video.current, controller = new AbortController(), generation = ++cameraGeneration.current; operation.current?.abort(); operation.current = controller;
     let active = true;
     setError(null); setBusy(true); decoded.current = false;
     void decoder().then(adapter => adapter.openCamera(element, content => {
-      if (!active || controller.signal.aborted || decoded.current) return;
+      if (!active || generation !== cameraGeneration.current || controller.signal.aborted || decoded.current) return;
       decoded.current = true; session.current?.stop(); setCameraRequested(false); setBusy(false); void reviewContent(content);
     }, cause => { if (active && !controller.signal.aborted) { setError(message(cause)); setCameraRequested(false); setBusy(false); } }))
-      .then(value => { if (!active || controller.signal.aborted) value.destroy(); else session.current = value; })
+      .then(value => { if (!active || generation !== cameraGeneration.current || controller.signal.aborted) value.destroy(); else session.current = value; })
       .catch(cause => { if (active && !controller.signal.aborted) { setError(message(cause)); setCameraRequested(false); setBusy(false); } });
     return () => { active = false; controller.abort(); session.current?.destroy(); session.current = null; };
   }, [cameraRequested, decoder, open, reviewContent]);
@@ -150,7 +151,8 @@ export function InvoiceQrCapture({ open, api, loadDecoder, assignments, context,
   const money = (value: string) => new Intl.NumberFormat('es-CO', { style: 'currency', currency: 'COP', minimumFractionDigits: 2 }).format(Number(value));
   const field = (label: string, value: string) => <TextField key={label} label={label} value={value} fullWidth slotProps={{ input: { readOnly: true } }} />;
 
-  return <Dialog open={open} onClose={() => { reset(); onClose(); }} fullWidth maxWidth="md" aria-labelledby="invoice-qr-title">
+  return <Dialog open={open} onClose={() => { reset(); onClose(); }} fullScreen={mobile && cameraRequested} fullWidth maxWidth="md" aria-labelledby="invoice-qr-title"
+    sx={mobile && cameraRequested ? { '& .MuiDialogTitle-root': { pt: 'calc(16px + env(safe-area-inset-top))' }, '& .MuiDialogActions-root': { pb: 'calc(16px + env(safe-area-inset-bottom))' } } : undefined}>
     <DialogTitle id="invoice-qr-title">Registrar factura desde QR</DialogTitle>
     <DialogContent dividers>
       <Stack spacing={2} sx={{ pt: 1 }}>
@@ -158,13 +160,14 @@ export function InvoiceQrCapture({ open, api, loadDecoder, assignments, context,
         {error && <Alert severity="error" role="alert">{error}</Alert>}
         {!preview && <>
           <Typography>{cameraUnavailableText} La lectura solo acepta imágenes JPEG o PNG de hasta 5 MiB y 20 megapíxeles.</Typography>
-          {cameraRequested && <Box sx={{ bgcolor: 'common.black', borderRadius: 1, overflow: 'hidden', maxHeight: 360 }}>
-            <Box component="video" ref={video} autoPlay playsInline muted aria-label="Vista de la cámara para leer el QR" sx={{ width: '100%', maxHeight: 360, objectFit: 'contain' }} />
+          {cameraRequested && <Box sx={{ bgcolor: 'common.black', borderRadius: 1, overflow: 'hidden', maxHeight: { xs: '55dvh', sm: 360 }, minHeight: { xs: '35dvh', sm: 0 } }}>
+            <Box component="video" ref={video} autoPlay playsInline muted aria-label="Vista de la cámara para leer el QR" sx={{ width: '100%', height: { xs: '55dvh', sm: 'auto' }, maxHeight: { xs: '55dvh', sm: 360 }, objectFit: 'contain' }} />
           </Box>}
           <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
             {!cameraRequested && <Button variant="contained" onClick={() => setCameraRequested(true)} disabled={busy}>Abrir cámara</Button>}
             {cameraRequested && <Button variant="outlined" onClick={closeCamera}>Detener cámara</Button>}
             <Button component="label" variant="outlined" disabled={busy}>Leer imagen local<input hidden type="file" accept="image/jpeg,image/png" aria-label="Imagen con código QR" onChange={event => { void chooseImage(event.target.files?.[0]); event.currentTarget.value = ''; }} /></Button>
+            {onBackToManual && <Button variant="outlined" color="primary" onClick={() => { reset(); onBackToManual(); }}>Volver al registro manual</Button>}
           </Stack>
           {busy && <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}><CircularProgress size={20} /><Typography>Procesando lectura…</Typography></Stack>}
         </>}

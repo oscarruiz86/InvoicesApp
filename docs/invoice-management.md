@@ -3,6 +3,15 @@
 ## Reglas comerciales
 
 - Facturas admite alta `MANUAL` y `QR`; el servidor fija el origen. El cliente no puede declarar propietario ni vínculos de organización.
+- Las lecturas autorizadas incluyen el resumen histórico del conductor (`driver.id` y `driver.name`) sin guardar el nombre en la factura. El listado y el detalle lo muestran; en edición aparece como una etiqueta estática, no como campo de entrada. Si no se puede resolver el nombre, se muestra el ID conservado. El PATCH no admite cambiar conductor, asignación ni vehículo.
+- Los errores `INVALID_REQUEST` pueden incluir `error.fields` con claves públicas corregibles. El NIT inválido identifica `issuerNit`; una suma inconsistente identifica `amount`, `vatAmount`, `otherTaxesAmount` y `totalAmount`. La interfaz marca y enfoca el primer campo afectado.
+- En móvil, el formulario manual separa **Tomar foto** (cámara trasera) y **Elegir archivo** (galería o archivos). En escritorio solo se muestra **Elegir archivo**. Ambas opciones móviles usan la misma previsualización y validación de imagen.
+- Los errores de validación se muestran bajo cada campo y el primer campo inválido recibe el foco; al corregir un campo se limpia su error.
+- Fecha, hora, NIT e importes se validan antes de enviar y también en el servicio. Si el servicio devuelve campos inválidos, la interfaz conserva sus claves, marca los controles afectados y enfoca el primero sin reemplazarlos por una alerta genérica.
+- Los campos requeridos muestran un asterisco; la imagen es obligatoria en el alta manual.
+- El estado de captura offline se presenta como un indicador alineado a la derecha. Su tooltip contiene cantidad de asignaciones, vigencia, pendientes y persistencia del almacenamiento; cuando falta preparación, el chip y su icono de actualizar reintentan sin un botón separado.
+- En el pie del alta manual, **Registrar desde QR** aparece antes de **Guardar factura**, que es la última acción.
+- Las imágenes de factura y de conflictos se abren en un visor a pantalla completa, con controles de zoom, rueda/pinch, teclado y restablecimiento. Escape, el botón Cerrar y Atrás cierran el visor.
 - QR v1 acepta exclusivamente las claves NumFac, FecFac, HorFac, NitFac, DocAdq, ValFac, ValIva, ValOtroIm y ValTolFac; CUFE (96 hexadecimales) y QRCode (HTTPS) son opcionales. Rechaza claves desconocidas, duplicadas, valores ausentes y URL-only. El contenido se analiza de nuevo en servidor, no se guarda en bruto ni se valida fiscalmente.
 - QR conserva hash SHA-256 normalizado, versión de parser y CUFE/URL opcionales. La factura QR es inmutable para todos los roles. CUFE es único por tercero mediante índice parcial; la clave NIT+número sigue aplicando entre ambos orígenes.
 - Los importes se capturan como cadenas decimales COP no negativas, con hasta 14 dígitos enteros y 2 decimales. No se redondea. El total debe ser exactamente valor + IVA + otros impuestos.

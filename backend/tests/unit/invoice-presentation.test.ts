@@ -58,6 +58,27 @@ describe('invoice presentation contract', () => {
     expect((svc as { create: ReturnType<typeof vi.fn> }).create).not.toHaveBeenCalled();
   });
 
+  it('returns whitelisted domain fields for invalid NIT and inconsistent totals only', async () => {
+    const { InvoiceUseCaseError } = await import('@/modules/invoices/application/invoices');
+    const payload = { assignmentId: 'c'.repeat(24), vehicleId: 'e'.repeat(24), invoiceDate: '2026-11-20', invoiceTime: '12:00:00',
+      invoiceNumber: 'INV-1', issuerNit: '900-123', buyerDocument: '900654321', amount: '100.00', vatAmount: '19.00',
+      otherTaxesAmount: '0.00', totalAmount: '118.00' };
+    const run = async (error: Error) => {
+      const form = new FormData(); form.set('payload', JSON.stringify(payload));
+      return invoiceResponse(service({ create: vi.fn(async () => { throw error; }) }), 'create', actor,
+        request(`http://localhost/api/invoices?scope=organization&thirdPartyId=${'b'.repeat(24)}`, 'POST', form, { 'Idempotency-Key': 'validation' }));
+    };
+    let response = await run(new InvoiceUseCaseError('INVALID_REQUEST', ['issuerNit', 'internalPath', 'issuerNit']));
+    expect(await response.json()).toEqual({ error: { code: 'INVALID_REQUEST', message: 'Revisa el NIT del emisor.', fields: ['issuerNit'] } });
+    response = await run(new InvoiceUseCaseError('INVALID_REQUEST', ['invoiceDate']));
+    expect(await response.json()).toEqual({ error: { code: 'INVALID_REQUEST', message: 'Revisa el campo fecha de factura.', fields: ['invoiceDate'] } });
+    response = await run(new InvoiceUseCaseError('INVALID_REQUEST', ['amount', 'vatAmount', 'otherTaxesAmount', 'totalAmount']));
+    expect(await response.json()).toEqual({ error: { code: 'INVALID_REQUEST',
+      message: 'La suma del valor, IVA y otros impuestos debe coincidir con el total.', fields: ['amount', 'vatAmount', 'otherTaxesAmount', 'totalAmount'] } });
+    response = await run(new InvoiceUseCaseError('FORBIDDEN', ['issuerNit']));
+    expect(await response.json()).toEqual({ error: { code: 'FORBIDDEN', message: 'No tienes permiso para esta operación o la factura no admite cambios.' } });
+  });
+
   it('exposes a read-only QR preview and an autoritative, scoped QR create operation', async () => {
     const query = `scope=organization&thirdPartyId=${'b'.repeat(24)}`, content = 'NumFac=QR-1';
     const svc = service();
