@@ -2,11 +2,13 @@ import { describe, expect, it, vi } from 'vitest';
 import { createInvoices, validateInvoiceListQuery } from '@/modules/invoices/application/invoices';
 import type { AuthenticatedActor } from '@/modules/identity/domain/actor';
 import { createInvoice } from '@/modules/invoices/domain/invoice';
+import type { Invoice } from '@/modules/invoices/domain/invoice';
 import type { InvoiceRepositoryPort, InvoiceImageStoragePort, InvoiceImageReference } from '@/modules/invoices/application/invoice-ports';
+import type { InvoiceDriverSummaryReader } from '@/modules/invoices/application/invoice-ports';
 
 const actor: AuthenticatedActor = { subject: 'driver-subject', username: null, name: null, email: null, roles: ['DRIVER'], permissions: [] };
 const query = { thirdPartyId: 'a'.repeat(24), page: 1, pageSize: 25, sort: 'createdAt' as const, direction: 'desc' as const };
-const repo = { list: vi.fn(async () => ({ items: [], total: 0 })), find: vi.fn(async () => null),
+const repo = { list: vi.fn(async () => ({ items: [] as Invoice[], total: 0 })), find: vi.fn(async () => null as Invoice | null),
   readImageReference: vi.fn(async () => null as InvoiceImageReference | null),
   create: vi.fn(async (input: Parameters<InvoiceRepositoryPort['create']>[0]) => input.invoice),
   edit: vi.fn(async (input: Parameters<InvoiceRepositoryPort['edit']>[0]) => input.next) };
@@ -16,6 +18,7 @@ const imageStorage = { prepare: vi.fn(async ({ image, companyId, thirdPartyId, v
   read: vi.fn(async () => Buffer.from([1])), commit: vi.fn(async () => {}), compensate: vi.fn(async () => {}), finalize: vi.fn(async () => {}), remove: vi.fn(async () => {}) };
 const dependencies = (roles: readonly AuthenticatedActor['roles'][number][]) => ({
   repository: repo,
+  driverSummaries: { readMany: vi.fn(async ({ references }: Parameters<InvoiceDriverSummaryReader['readMany']>[0]) => references.map(reference => ({ ...reference, name: 'Conductor de prueba' }))) },
   imageStorage, imageStorageCompanyId: () => 'a'.repeat(24),
   authorization: { authorize: vi.fn(async () => ({ roles, policyVersion: 'p1', contextRevision: 'c1' })) },
   assignments: { readOwnActive: vi.fn() }, editPolicy: { read: vi.fn() }, imageNormalizer: { normalize: vi.fn() },
@@ -35,6 +38,29 @@ describe('invoice application', () => {
     const invoices = createInvoices(dependencies(['DRIVER']));
     await invoices.list(actor, query);
     expect(repo.list).toHaveBeenCalledWith({ ...query, ownerSubject: actor.subject });
+  });
+
+  it('resolves historical driver summaries in one scoped batch for invoice lists and detail', async () => {
+    const first = createInvoice({ id: 'f'.repeat(24), ownerSubject: actor.subject, thirdPartyId: query.thirdPartyId, assignmentId: 'c'.repeat(24),
+      driverId: 'd'.repeat(24), vehicleId: 'e'.repeat(24), invoiceDate: '2026-11-20', invoiceTime: '11:59:00', invoiceNumber: 'BATCH-1',
+      issuerNit: '0001', buyerDocument: '123', amount: '10', vatAmount: '0', otherTaxesAmount: '0', totalAmount: '10', now: new Date() });
+    const second = { ...first, id: '1'.repeat(24), assignmentId: '2'.repeat(24), driverId: '3'.repeat(24), invoiceNumber: 'BATCH-2' };
+    repo.list.mockResolvedValueOnce({ items: [first, second], total: 2 });
+    repo.find.mockResolvedValueOnce(first as never);
+    const deps = dependencies(['THIRD_PARTY_ADMIN']);
+    deps.driverSummaries.readMany = vi.fn(async ({ references }) => references.filter(item => item.assignmentId !== second.assignmentId)
+      .map(item => ({ ...item, name: 'Ana Ruiz' })));
+    const svc = createInvoices(deps);
+    const page = await svc.list(actor, { ...query, thirdPartyId: query.thirdPartyId });
+    expect(page.items.map(item => item.driver)).toEqual([
+      { id: first.driverId, name: 'Ana Ruiz' }, { id: second.driverId, name: null },
+    ]);
+    expect(deps.driverSummaries.readMany).toHaveBeenCalledTimes(1);
+    expect(deps.driverSummaries.readMany).toHaveBeenCalledWith({ thirdPartyId: query.thirdPartyId, references: [
+      { assignmentId: first.assignmentId, driverId: first.driverId }, { assignmentId: second.assignmentId, driverId: second.driverId },
+    ] });
+    const detail = await svc.detail(actor, { id: first.id, thirdPartyId: query.thirdPartyId });
+    expect(detail.invoice.driver).toEqual({ id: first.driverId, name: 'Ana Ruiz' });
   });
 
   it('returns per-invoice editability for a driver using the configured time window', async () => {
@@ -99,6 +125,21 @@ describe('invoice application', () => {
       .rejects.toMatchObject({ code: 'INVOICE_STORAGE_UNAVAILABLE' });
     expect(imageStorage.prepare).toHaveBeenCalledTimes(1); expect(imageStorage.commit).toHaveBeenCalledTimes(1);
     expect(imageStorage.compensate).toHaveBeenCalledTimes(1);
+  });
+
+  it('preserves domain validation fields as an actionable invalid request', async () => {
+    const deps = dependencies(['DRIVER']);
+    deps.assignments.readOwnActive = vi.fn(async () => ({ assignmentId: 'c'.repeat(24), vehicleId: 'e'.repeat(24), driverId: 'd'.repeat(24),
+      vehiclePlate: 'ABC123', thirdPartyId: query.thirdPartyId, status: 'ACTIVE' }));
+    const image = { data: Buffer.from('image'), contentType: 'image/png' as const, size: 5, width: 1, height: 1, sha256: 'c'.repeat(64) };
+    const command = { thirdPartyId: query.thirdPartyId, assignmentId: 'c'.repeat(24), vehicleId: 'e'.repeat(24), invoiceDate: '2026-11-20',
+      invoiceTime: '12:00:00', invoiceNumber: 'A-VALIDATION', issuerNit: '900-123', buyerDocument: '123', amount: '10', vatAmount: '1',
+      otherTaxesAmount: '0', totalAmount: '11', image, idempotencyKey: 'validation-fields' };
+    await expect(createInvoices(deps).create(actor, command)).rejects.toMatchObject({ code: 'INVALID_REQUEST', fields: ['issuerNit'] });
+    await expect(createInvoices(deps).create(actor, { ...command, invoiceDate: '' })).rejects.toMatchObject({ code: 'INVALID_REQUEST', fields: ['invoiceDate'] });
+    await expect(createInvoices(deps).create(actor, { ...command, issuerNit: '900123', totalAmount: '10' })).rejects.toMatchObject({
+      code: 'INVALID_REQUEST', fields: ['amount', 'vatAmount', 'otherTaxesAmount', 'totalAmount'],
+    });
   });
 
   it('reports missing image storage configuration with the neutral configuration code', async () => {

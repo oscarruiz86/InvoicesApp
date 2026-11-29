@@ -30,6 +30,14 @@ describe('invoice protected HTTP transport', () => {
       .rejects.toMatchObject({ code: 'INVALID_RESPONSE' });
     http.dispose();
   });
+  it('preserves public invoice validation fields from the API response', async () => {
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ error: { code: 'INVALID_REQUEST', message: 'Revisa los datos de la factura.', fields: ['issuerNit'] } }, { status: 400 }));
+    const http = setup(fetcher);
+    const form = new FormData(); form.set('payload', '{}');
+    await expect(http.invoice('POST', 'invoices', `scope=organization&thirdPartyId=${'b'.repeat(24)}`, form, { idempotencyKey: 'stable-key' }))
+      .rejects.toMatchObject({ businessCode: 'INVALID_REQUEST', fields: ['issuerNit'] });
+    http.dispose();
+  });
   it('allows the paginated offline submission history request', async () => {
     const fetcher = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ items: [], total: 0, page: 1, pageSize: 20 }));
     const http = setup(fetcher);

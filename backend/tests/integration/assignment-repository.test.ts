@@ -6,7 +6,7 @@ import { createAssignments } from '@/modules/fleet/application/assignments';
 import { createDrivers } from '@/modules/fleet/application/drivers';
 import { createVehicles } from '@/modules/fleet/application/vehicles';
 import { createMongoAssignmentAccessReader, createMongoAssignmentAudit, createMongoAssignmentConfirmation, createMongoAssignmentPresenceReader, createMongoAssignmentRepository } from '@/modules/fleet/infrastructure/mongodb/assignment-repository';
-import { createMongoInvoiceAssignmentAuthority } from '@/modules/fleet/infrastructure/mongodb/invoice-assignment-authority';
+import { createMongoInvoiceAssignmentAuthority, createMongoInvoiceDriverSummaryReader } from '@/modules/fleet/infrastructure/mongodb/invoice-assignment-authority';
 import { createMongoAuditWriter } from '@/modules/audit/infrastructure/mongodb/audit-writer';
 import { createDriverRepository, driverModel } from '@/modules/fleet/infrastructure/mongodb/driver-repository';
 import { createVehicleRepository } from '@/modules/fleet/infrastructure/mongodb/vehicle-repository';
@@ -24,6 +24,7 @@ const assignments = createMongoAssignmentRepository(connect, (c, s) => ({ policy
 const drivers = createDriverRepository(connect, policyConfirmation, createMongoAssignmentConfirmation, createMongoAuditWriter);
 const presence = createMongoAssignmentPresenceReader(connect);
 const invoiceAssignmentAuthority = createMongoInvoiceAssignmentAuthority(connect);
+const invoiceDriverSummaries = createMongoInvoiceDriverSummaryReader(connect);
 const vehicleRepository = createVehicleRepository(connect, (c, s) => ({ policy: policyConfirmation(c, s),
   authority: vehicleAuthorityConfirmation(c, s), assignments: createMongoAssignmentConfirmation(c, s), audit: createMongoAuditWriter(c, s) }));
 const now = new Date('2026-11-20T12:00:00.000Z');
@@ -101,6 +102,22 @@ it('rejects cross-third-party participant IDs without writing assignment or audi
   expect(await connection.collection('assignment_events').countDocuments({ thirdPartyId: authA.thirdPartyId })).toBe(0);
   expect(await connection.collection('audit_events').countDocuments({ source: 'fleet', 'scope.thirdPartyId': authA.thirdPartyId,
     action: { $in: ['ASSIGNMENT_CREATED', 'ASSIGNMENT_CLOSED'] } })).toBe(0);
+});
+
+it('reads historical driver summaries in a third-party scoped batch and degrades missing names', async () => {
+  const auth = await owner('driver-summary');
+  const first = await participants(auth, 'driver-summary-one'), second = await participants(auth, 'driver-summary-two');
+  const firstCreated = await assignments.create(createInput(auth, first)), secondCreated = await assignments.create(createInput(auth, second));
+  const items = [firstCreated, secondCreated];
+  await connection.collection('vehicle_assignments').updateOne({ _id: new mongoose.Types.ObjectId(items[1]!.id) }, { $set: { driverName: null } });
+  const summaries = await invoiceDriverSummaries.readMany({ thirdPartyId: auth.thirdPartyId,
+    references: items.map(item => ({ assignmentId: item.id, driverId: item.driverId })) });
+  expect(summaries).toEqual([
+    { assignmentId: items[0]!.id, driverId: first.driverId, name: 'Driver Name' },
+    { assignmentId: items[1]!.id, driverId: second.driverId, name: null },
+  ]);
+  expect(await invoiceDriverSummaries.readMany({ thirdPartyId: new mongoose.Types.ObjectId().toString(),
+    references: items.map(item => ({ assignmentId: item.id, driverId: item.driverId })) })).toEqual([]);
 });
 
 it('confirms the chosen assignment only and fences close or deactivation in the same transaction', async () => {
