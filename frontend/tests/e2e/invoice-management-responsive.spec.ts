@@ -12,6 +12,16 @@ for (const width of [360, 1280]) test(`invoice screens fit ${width}px and suppor
   await expect(width <= 600 ? page.getByText('FAC-E2E-1').last() : page.getByText('FAC-E2E-1').first()).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   await page.screenshot({ path: path.join(evidence, `invoices-${width}.png`), fullPage: true });
+  if (width <= 600) {
+    const invoiceCard = page.getByText('FAC-E2E-1').last().locator('xpath=ancestor::div[contains(@class,"MuiPaper-root")][1]');
+    await expect(invoiceCard.getByText('Editable', { exact: true })).toBeVisible();
+    const consultButton = invoiceCard.getByRole('button', { name: 'Consultar factura' });
+    const [buttonWidth, availableWidth] = await consultButton.evaluate(element => {
+      const parent = element.parentElement!, style = getComputedStyle(parent);
+      return [element.getBoundingClientRect().width, parent.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)];
+    });
+    expect(Math.abs(buttonWidth! - availableWidth!)).toBeLessThan(2);
+  }
   await page.getByRole('button', { name: 'Capturar factura' }).first().click();
   const dialog = page.getByRole('dialog', { name: 'Registrar factura manual' });
   for (const name of ['Fecha de factura', 'Hora de factura', 'Número de factura', 'NIT del emisor', 'Documento del adquiriente', 'Valor de factura', 'IVA', 'Otros impuestos', 'Valor total']) {
@@ -23,8 +33,15 @@ for (const width of [360, 1280]) test(`invoice screens fit ${width}px and suppor
   if (width <= 600) {
     await attachButton.click();
     const sourceDialog = page.getByRole('dialog', { name: 'Adjuntar imagen de factura' });
-    await expect(sourceDialog.getByRole('button', { name: 'Tomar foto' })).toBeVisible();
-    await expect(sourceDialog.getByRole('button', { name: 'Seleccionar archivo' })).toBeVisible();
+    const cameraButton = sourceDialog.getByRole('button', { name: 'Tomar foto' });
+    const fileButton = sourceDialog.getByRole('button', { name: 'Seleccionar archivo' });
+    await expect(cameraButton).toBeVisible();
+    await expect(fileButton).toBeVisible();
+    const [cameraBox, fileBox] = await Promise.all([cameraButton.boundingBox(), fileButton.boundingBox()]);
+    expect(cameraBox).not.toBeNull();
+    expect(fileBox).not.toBeNull();
+    expect(Math.abs(cameraBox!.x - fileBox!.x)).toBeLessThan(1);
+    expect(Math.abs(cameraBox!.width - fileBox!.width)).toBeLessThan(1);
     await sourceDialog.getByRole('button', { name: 'Cancelar' }).click();
   } else {
     await expect(dialog.getByRole('button', { name: /Tomar foto|Elegir archivo/ })).toHaveCount(0);
