@@ -21,6 +21,7 @@ function minimized(record: OfflineInvoiceRecord, status: OfflineInvoiceStatus, m
 function correctionMessage(error: unknown, origin: OfflineInvoiceRecord['origin']): string {
   const code = error instanceof RequestError ? error.businessCode : error instanceof ApplicationError ? error.code : '';
   if (code === 'FORBIDDEN') return 'Se perdió la autorización para registrar facturas. El servidor rechazó este envío.';
+  if (code === 'IDEMPOTENCY_CONFLICT') return 'La clave de sincronización está asociada a otros datos. El borrador se conserva para revisión y no se reintentará automáticamente.';
   if (code === 'QR_INVALID' || code === 'QR_INCOMPLETE' || code === 'QR_UNSUPPORTED')
     return 'No se pudo validar el código QR. Vuelve a escanearlo o presenta la factura con captura manual.';
   if (code === 'IMAGE_REQUIRED') return 'Adjunta una imagen de la factura y vuelve a presentarla.';
@@ -117,7 +118,7 @@ async function synchronize(input: { readonly api: InvoiceApi; readonly scope: Pe
     } catch (error) {
       const code = error instanceof RequestError ? error.businessCode : error instanceof ApplicationError ? error.code : '';
       if (['FORBIDDEN', 'IMAGE_INVALID', 'IMAGE_TOO_LARGE', 'IMAGE_TYPE_UNSUPPORTED', 'IMAGE_DIMENSIONS_INVALID', 'IMAGE_REQUIRED', 'INVALID_REQUEST',
-        'QR_INVALID', 'QR_INCOMPLETE', 'QR_UNSUPPORTED'].includes(code)) {
+        'QR_INVALID', 'QR_INCOMPLETE', 'QR_UNSUPPORTED', 'IDEMPOTENCY_CONFLICT'].includes(code)) {
         const status: OfflineInvoiceStatus = code === 'FORBIDDEN' ? 'REJECTED' : 'REQUIRES_CORRECTION';
         await input.queue.update(minimized(record, status, correctionMessage(error, record.origin)));
         countLocalStatus(counts, status);

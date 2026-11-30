@@ -124,9 +124,11 @@ export function createMongoInvoiceSubmissionRepository(connect: () => Promise<Co
         const result = await rows.replaceOne({ _id: new Types.ObjectId(input.current.id), thirdPartyId: input.current.thirdPartyId,
           ownerSubject: input.current.ownerSubject, status: input.current.status, version: input.expectedVersion }, { _id: new Types.ObjectId(next.id), ...next }, { session });
         if (result.modifiedCount !== 1) throw new InvoiceSubmissionError('SUBMISSION_VERSION_CONFLICT');
-        if (['SYNCHRONIZED', 'LINKED', 'REJECTED'].includes(next.status) && next.imageReference) {
+        const imageToCleanup = input.current.imageReference && (['SYNCHRONIZED', 'LINKED', 'REJECTED'].includes(next.status) || next.imageReference === null)
+          ? input.current.imageReference : null;
+        if (imageToCleanup) {
           await imageCleanup.updateOne({ submissionId: next.id }, { $setOnInsert: { submissionId: next.id, thirdPartyId: next.thirdPartyId,
-            ownerSubject: next.ownerSubject, reference: next.imageReference, createdAt: next.updatedAt } }, { upsert: true, session });
+            ownerSubject: next.ownerSubject, reference: imageToCleanup, createdAt: next.updatedAt } }, { upsert: true, session });
         }
       }, { readConcern: { level: 'snapshot' }, writeConcern: { w: 'majority', j: true }, maxCommitTimeMS: 5000 });
       return next;

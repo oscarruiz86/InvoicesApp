@@ -11640,7 +11640,7 @@
             }
           },
           "409": {
-            "description": "La misma clave se usó con un contenido diferente o hubo una actualización concurrente",
+            "description": "Una clave idempotente asociada a datos diferentes devuelve IDEMPOTENCY_CONFLICT con retryable=false y referencia de soporte; una actualización concurrente devuelve SUBMISSION_VERSION_CONFLICT y debe consultarse antes de reintentar.",
             "content": {
               "application/json": {
                 "schema": {
