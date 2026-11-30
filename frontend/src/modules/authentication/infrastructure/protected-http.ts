@@ -2,6 +2,8 @@ import { ApplicationError } from '@/shared/application/application-error';
 import { RequestError } from '@/shared/application/request-error';
 import type { AccessTokenPort, SessionPort } from '../application/session-ports';
 
+const OFFLINE_INVOICE_TIMEOUT_MS = 30_000;
+
 function validDriverQuery(query: string, list: boolean): boolean {
   const parameters = new URLSearchParams(query);
   const allowed = list ? ['scope', 'thirdPartyId', 'page', 'pageSize', 'sort', 'direction', 'status', 'q'] : ['scope', 'thirdPartyId'];
@@ -155,14 +157,15 @@ export function createProtectedHttp(baseUrl: string, credentials: AccessTokenPor
       if (params.has('vehicleId') && !/^[a-f0-9]{24}$/.test(params.get('vehicleId')!)) throw new ApplicationError('CONFIGURATION');
       if (params.has('q') && (!params.get('q')!.trim() || params.get('q')!.length > 100)) throw new ApplicationError('CONFIGURATION');
       if (offlineCredential && (params.getAll('scope').length !== 1 || params.getAll('thirdPartyId').length !== 1)) throw new ApplicationError('CONFIGURATION');
-      return request(path, query, options.signal, body, method, true, options.idempotencyKey, options.binary, body instanceof FormData);
+      const requestTimeoutMs = path.startsWith('invoice-sync/') ? OFFLINE_INVOICE_TIMEOUT_MS : undefined;
+      return request(path, query, options.signal, body, method, true, options.idempotencyKey, options.binary, body instanceof FormData, requestTimeoutMs);
     },
     previewInvitation(token: string, signal?: AbortSignal): Promise<unknown> {
       return request('invitations/preview', '', signal, { token }, 'POST', false);
     },
   };
   async function request(path: string, query: string, signal?: AbortSignal, payload?: unknown, companyMethod?: 'GET' | 'POST' | 'PATCH' | 'PUT', authenticated = true,
-    extraHeader?: string, binary = false, multipartPayload?: boolean): Promise<unknown> {
+    extraHeader?: string, binary = false, multipartPayload?: boolean, requestTimeoutMs?: number): Promise<unknown> {
       if (!companyMethod && !(payload === undefined ? ['auth/me', 'auth/permissions', 'organization-contexts'] : ['organization-contexts/resolve']).includes(path)
         && !/^(invitations|organization-memberships)\//.test(path)) throw new ApplicationError('CONFIGURATION');
       const endpoint = new URL(path, base); endpoint.search = query;
@@ -174,7 +177,7 @@ export function createProtectedHttp(baseUrl: string, credentials: AccessTokenPor
       try {
         const token = authenticated ? await credentials.getAccessToken() : null;
         if (controller.signal.aborted) throw new ApplicationError(controller.signal.reason);
-        timer = setTimeout(() => controller.abort('TIMEOUT'), timeoutMs);
+        timer = setTimeout(() => controller.abort('TIMEOUT'), requestTimeoutMs ?? timeoutMs);
         const multipart = multipartPayload ?? (typeof FormData !== 'undefined' && payload instanceof FormData);
         const response = await fetcher(endpoint.href, { signal: controller.signal, redirect: 'error', cache: 'no-store', credentials: 'omit',
           ...(payload === undefined ? {} : { body: multipart ? payload as FormData : JSON.stringify(payload) }), method: companyMethod ?? (payload === undefined ? 'GET' : 'POST'),
