@@ -35,8 +35,8 @@ function setup(permissions: readonly string[] = ['invoices:read'], roles: readon
   const list = vi.fn(async (_scope: PermissionScope, query: InvoiceQuery): Promise<InvoicePage> => ({ items: query.page === 1 ? [{ ...record, editability: { available: true, reason: null } }] : [], total: 1, page: query.page, pageSize: query.pageSize }));
   const detail = vi.fn<InvoiceApi['detail']>(async () => ({ invoice: record, editability: { available: false, reason: 'EDIT_POLICY_UNAVAILABLE' } }));
   const create = vi.fn<InvoiceApi['create']>(async () => record), createQr = vi.fn<InvoiceApi['createQr']>(async () => ({ ...record, origin: 'QR' })),
-    update = vi.fn<InvoiceApi['update']>(async () => record), image = vi.fn(async () => new Blob());
-  const api = { list, detail, create, createQr, update, image,
+    update = vi.fn<InvoiceApi['update']>(async () => record), image = vi.fn(async () => new Blob()), offlineConflictImage = vi.fn(async () => new Blob(['remote image'], { type: 'image/png' }));
+  const api = { list, detail, create, createQr, update, image, offlineConflictImage,
     listOfflineSubmissionHistory: vi.fn(async (_scope: PermissionScope, page: number, pageSize: number) => ({ items: [], total: 0, page, pageSize })),
     listOfflineConflicts: vi.fn(async (_scope: PermissionScope, page: number, pageSize: number) => ({ items: [], total: 0, page, pageSize })) } as unknown as InvoiceApi;
   const listAssignments = vi.fn(async () => ({ items: [assignment], total: 1, page: 1, pageSize: 100 }));
@@ -50,7 +50,7 @@ function setup(permissions: readonly string[] = ['invoices:read'], roles: readon
   const decodeImage = vi.fn<QrDecoder['decodeImage']>(async () => qrContent);
   const decoder: QrDecoder = { openCamera, decodeImage };
   return { context, authorization, api, assignments, list, detail, create, createQr, update, listAssignments,
-    offlineQueue, verifyCredential, loadQrDecoder: async () => decoder, openCamera, decodeImage, switchContext() { generation++; rawContext.setState({ generation }); } };
+    offlineQueue, offlineConflictImage, verifyCredential, loadQrDecoder: async () => decoder, openCamera, decodeImage, switchContext() { generation++; rawContext.setState({ generation }); } };
 }
 const qrContent = 'NumFac=QR-1\nFecFac=2026-11-20\nHorFac=12:30:00\nNitFac=0001\nDocAdq=0123\nValFac=10\nValIva=0\nValOtroIm=0\nValTolFac=10';
 const renderPage = (deps: ReturnType<typeof setup>) => render(<InvoicesPage api={deps.api} assignments={deps.assignments} context={deps.context} authorization={deps.authorization}
@@ -69,8 +69,8 @@ function useNarrowDesktopViewport() {
 }
 async function openQrDialog() {
   await userEvent.click((await screen.findAllByRole('button', { name: 'Capturar factura' }))[0]!);
-  const manualDialog = await screen.findByRole('dialog', { name: 'Registrar factura manual' });
-  await userEvent.click(within(manualDialog).getByRole('button', { name: 'Registrar desde QR' }));
+  const captureDialog = await screen.findByRole('dialog', { name: 'Registrar factura manual' });
+  await userEvent.click(within(captureDialog).getByRole('button', { name: 'Registrar desde QR' }));
   return screen.findByRole('dialog', { name: 'Registrar factura desde QR' });
 }
 
@@ -144,7 +144,7 @@ describe('invoices page', () => {
     const pending = { id: 'local-pending', subject: 'driver-1', thirdPartyId: scope.thirdPartyId!, origin: 'MANUAL' as const,
       assignmentId: record.assignmentId, vehicleId: record.vehicleId, payload: { invoiceDate: '2026-11-20', invoiceTime: '11:30:00',
         invoiceNumber: 'FAC-PEND-1', issuerNit: '900111222', buyerDocument: '123456789', amount: '100', vatAmount: '19', otherTaxesAmount: '0', totalAmount: '119' },
-      status: 'PENDING' as const, createdAt: '2026-11-20T12:00:00.000Z', idempotencyKey: 'local-pending' };
+      image: new Blob(['invoice image'], { type: 'image/jpeg' }), status: 'PENDING' as const, createdAt: '2026-11-20T12:00:00.000Z', idempotencyKey: 'local-pending' };
     vi.mocked(deps.offlineQueue.list).mockResolvedValue([pending]);
     renderPage(deps);
 
@@ -159,6 +159,62 @@ describe('invoices page', () => {
     expect(within(modal).getByText(/Conductor: Ana Ruiz/)).toBeInTheDocument();
     expect(within(modal).queryByText(record.assignmentId)).not.toBeInTheDocument();
     expect(within(modal).queryByText(record.vehicleId)).not.toBeInTheDocument();
+    await userEvent.click(within(modal).getByRole('button', { name: 'Ver imagen de factura' }));
+    expect(await screen.findByRole('dialog', { name: 'Imagen de la factura pendiente' })).toBeInTheDocument();
+  });
+  it('does not offer an empty image viewer for a pending invoice without an image', async () => {
+    const deps = setup(['invoices:read', 'invoices:create']);
+    const pending = { id: 'local-no-image', subject: 'driver-1', thirdPartyId: scope.thirdPartyId!, origin: 'MANUAL' as const,
+      assignmentId: record.assignmentId, vehicleId: record.vehicleId, payload: { invoiceNumber: 'NO-IMAGE-1' }, status: 'PENDING' as const,
+      createdAt: record.createdAt, idempotencyKey: 'local-no-image' };
+    vi.mocked(deps.offlineQueue.list).mockResolvedValue([pending]);
+    renderPage(deps);
+    await userEvent.click(await screen.findByRole('tab', { name: 'Pendientes (1)' }));
+    await userEvent.click((await screen.findAllByRole('button', { name: 'Ver detalle' }))[0]!);
+    const detail = await screen.findByRole('dialog', { name: 'Detalle del registro pendiente' });
+    expect(within(detail).queryByRole('button', { name: 'Ver imagen de factura' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('dialog', { name: 'Imagen de la factura pendiente' })).not.toBeInTheDocument();
+  });
+  it('loads a recovered conflict image only when the owner opens its pending detail', async () => {
+    const revokeObjectURL = vi.spyOn(URL, 'revokeObjectURL');
+    const deps = setup(['invoices:read', 'invoices:create']);
+    const recovered = { id: 'historical-conflict', subject: 'driver-1', thirdPartyId: scope.thirdPartyId!, origin: 'QR' as const,
+      assignmentId: record.assignmentId, vehicleId: record.vehicleId, payload: { invoiceNumber: 'QR-RECOVERED-9' }, remoteImageAvailable: true,
+      serverSubmissionId: 'f'.repeat(24), status: 'CONFLICT' as const, createdAt: record.createdAt, idempotencyKey: 'historical-conflict' };
+    vi.mocked(deps.offlineQueue.list).mockResolvedValue([recovered]);
+    renderPage(deps);
+    await userEvent.click(await screen.findByRole('tab', { name: 'Pendientes (1)' }));
+    await userEvent.click((await screen.findAllByRole('button', { name: 'Ver detalle' }))[0]!);
+    const detail = await screen.findByRole('dialog', { name: 'Detalle del registro pendiente' });
+    expect(within(detail).getByText('Factura QR-RECOVERED-9')).toBeInTheDocument();
+    expect(deps.offlineConflictImage).not.toHaveBeenCalled();
+    await userEvent.click(within(detail).getByRole('button', { name: 'Ver imagen de factura' }));
+    const viewer = await screen.findByRole('dialog', { name: 'Imagen de la factura pendiente' });
+    expect(deps.offlineConflictImage).toHaveBeenCalledWith(scope, recovered.serverSubmissionId, expect.any(AbortSignal));
+    expect(within(viewer).getByRole('img', { name: 'Imagen adjunta al registro offline' })).toBeInTheDocument();
+    await userEvent.click(within(viewer).getByRole('button', { name: 'Cerrar' }));
+    await waitFor(() => expect(revokeObjectURL).toHaveBeenCalled());
+    revokeObjectURL.mockRestore();
+  });
+  it('shows no image action when absent and allows retrying a denied remote image request', async () => {
+    const deps = setup(['invoices:read', 'invoices:create']);
+    const recovered = { id: 'historical-conflict', subject: 'driver-1', thirdPartyId: scope.thirdPartyId!, origin: 'QR' as const,
+      assignmentId: record.assignmentId, vehicleId: record.vehicleId, payload: {}, remoteImageAvailable: true,
+      serverSubmissionId: 'f'.repeat(24), status: 'CONFLICT' as const, createdAt: record.createdAt, idempotencyKey: 'historical-conflict' };
+    vi.mocked(deps.offlineQueue.list).mockResolvedValue([recovered]);
+    vi.mocked(deps.offlineConflictImage).mockRejectedValueOnce(new Error('denied')).mockResolvedValueOnce(new Blob(['remote'], { type: 'image/jpeg' }));
+    renderPage(deps);
+    await userEvent.click(await screen.findByRole('tab', { name: 'Pendientes (1)' }));
+    await userEvent.click((await screen.findAllByRole('button', { name: 'Ver detalle' }))[0]!);
+    const detail = await screen.findByRole('dialog', { name: 'Detalle del registro pendiente' });
+    await userEvent.click(within(detail).getByRole('button', { name: 'Ver imagen de factura' }));
+    const viewer = await screen.findByRole('dialog', { name: 'Imagen de la factura pendiente' });
+    expect(within(viewer).getByText('No se pudo cargar la imagen.')).toBeInTheDocument();
+    await userEvent.click(within(viewer).getByRole('button', { name: 'Cerrar' }));
+    await waitFor(() => expect(viewer).not.toBeInTheDocument());
+    await userEvent.click(within(detail).getByRole('button', { name: 'Ver imagen de factura' }));
+    expect(await screen.findByRole('img', { name: 'Imagen adjunta al registro offline' })).toBeInTheDocument();
+    expect(deps.offlineConflictImage).toHaveBeenCalledTimes(2);
   });
   it('offers one batch action and names the record actually marked as sending', async () => {
     const deps = setup(['invoices:read', 'invoices:create']);
@@ -171,7 +227,7 @@ describe('invoices page', () => {
 
     await userEvent.click(await screen.findByRole('tab', { name: 'Pendientes (2)' }));
     expect(await screen.findByRole('button', { name: 'Sincronizando pendientes…' })).toBeDisabled();
-    expect(screen.getByText('Procesando Factura QR…')).toBeInTheDocument();
+    expect(screen.getByText('Procesando Factura QR-1…')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Reintentar' })).not.toBeInTheDocument();
   });
   it('hides the offline hint for administrators and opens existing conflicts in a modal', async () => {

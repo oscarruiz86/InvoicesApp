@@ -15,6 +15,7 @@ export interface OfflineInvoiceRecord {
   readonly message?: string;
   readonly serverSubmissionId?: string;
   readonly resultInvoiceId?: string | null;
+  readonly remoteImageAvailable?: boolean;
 }
 
 export interface CachedOfflineAssignment {

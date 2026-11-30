@@ -16,8 +16,8 @@ const claims: OfflineCredentialClaims = { sub: subject, thirdPartyId, assignment
   iss: 'invoice-app', aud: 'invoice-offline-capture', iat: Math.floor(Date.now() / 1000), exp: Math.floor(expiresAt.getTime() / 1000), jti: 'offline-e2e-ticket' };
 const verifyCredential: OfflineCredentialVerifier = async record => record.id === ticket.id ? claims : null;
 const decoder: QrDecoder = { preload: async () => {}, openCamera: async (_video, onResult) => {
-  queueMicrotask(() => onResult('contenido QR E2E sin formato, pendiente de validación del servidor'));
-  return { stop: () => {}, destroy: () => {} };
+  const timer = window.setTimeout(() => onResult('contenido QR E2E sin formato, pendiente de validación del servidor'), 1000);
+  return { stop: () => window.clearTimeout(timer), destroy: () => window.clearTimeout(timer), supportsTorch: () => true, setTorch: async () => true };
 }, decodeImage: async () => 'contenido QR E2E sin formato, pendiente de validación del servidor' };
 
 createRoot(document.getElementById('root')!).render(<ThemeProvider theme={theme}><CssBaseline />

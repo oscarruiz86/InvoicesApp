@@ -33,9 +33,10 @@ async function chooseAssignment() {
 }
 
 async function prepareQrCapture() {
-  await userEvent.click(screen.getByRole('tab', { name: 'Código QR' }));
   await chooseAssignment();
+  await userEvent.click(screen.getByRole('button', { name: 'Registrar desde QR' }));
   await userEvent.click(screen.getByRole('button', { name: 'Abrir cámara' }));
+  await screen.findByRole('button', { name: 'Guardar QR en este dispositivo' });
 }
 
 describe('offline invoice capture page', () => {
@@ -58,6 +59,9 @@ describe('offline invoice capture page', () => {
   it('saves a manual invoice and its image locally and labels it as unconfirmed', async () => {
     const { save, verify } = setup();
     expect(screen.getByRole('tab', { name: 'Captura' })).toBeInTheDocument();
+    expect(screen.queryByRole('tab', { name: 'Manual' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('tab', { name: 'Código QR' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Registrar desde QR' })).toBeInTheDocument();
     await chooseAssignment();
     const dateInput = document.querySelector<HTMLInputElement>('input[type="date"]')!, timeInput = document.querySelector<HTMLInputElement>('input[type="time"]')!;
     expect(document.getElementById(`${dateInput.id}-label`)).toHaveAttribute('data-shrink', 'true');
@@ -67,11 +71,11 @@ describe('offline invoice capture page', () => {
     fireEvent.change(screen.getByRole('textbox', { name: 'Número de factura' }), { target: { value: 'FAC-LOCAL-1' } });
     fireEvent.change(screen.getByRole('textbox', { name: 'NIT del emisor' }), { target: { value: '900123456' } });
     fireEvent.change(screen.getByRole('textbox', { name: 'Documento del adquiriente' }), { target: { value: '900654321' } });
-    fireEvent.change(screen.getByRole('textbox', { name: 'Valor antes de impuestos' }), { target: { value: '1234567' } });
-    expect(screen.getByRole('textbox', { name: 'Valor antes de impuestos' })).toHaveValue('1.234.567');
-    fireEvent.change(screen.getByRole('textbox', { name: 'Total' }), { target: { value: '119' } });
+    fireEvent.change(screen.getByRole('textbox', { name: 'Valor de factura' }), { target: { value: '1234567' } });
+    expect(screen.getByRole('textbox', { name: 'Valor de factura' })).toHaveValue('1.234.567');
+    fireEvent.change(screen.getByRole('textbox', { name: 'Valor total' }), { target: { value: '119' } });
     const image = new File(['invoice image'], 'invoice.jpg', { type: 'image/jpeg' });
-    await userEvent.upload(screen.getByLabelText('Adjuntar imagen de factura'), image);
+    await userEvent.upload(screen.getByLabelText('Imagen de factura obligatoria'), image);
     await userEvent.click(screen.getByRole('button', { name: 'Guardar en este dispositivo' }));
 
     expect(await screen.findByRole('status')).toHaveTextContent('Guardado localmente. Aún no está registrado en el servidor.');
@@ -83,28 +87,50 @@ describe('offline invoice capture page', () => {
 
   it('stores QR contents even when they cannot be parsed locally', async () => {
     const { save, decoder } = setup();
-    await userEvent.click(screen.getByRole('tab', { name: 'Código QR' }));
     await chooseAssignment();
+    await userEvent.click(screen.getByRole('button', { name: 'Registrar desde QR' }));
     await userEvent.click(screen.getByRole('button', { name: 'Abrir cámara' }));
+    await waitFor(() => expect(decoder.openCamera).toHaveBeenCalledOnce());
     expect(screen.queryByRole('textbox', { name: 'Contenido QR capturado' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Contenido QR original' })).not.toBeInTheDocument();
     expect(await screen.findByText(/se conservará sin validar localmente/i)).toBeInTheDocument();
     expect(decoder.openCamera).toHaveBeenCalledOnce();
-    await userEvent.click(screen.getByRole('button', { name: 'Guardar en este dispositivo' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Guardar QR en este dispositivo' }));
 
     await waitFor(() => expect(save).toHaveBeenCalledWith(expect.objectContaining({ origin: 'QR', assignmentId: assignment.id,
       payload: { qrContent: 'esto no es un QR válido, se valida al sincronizar' } })));
-    expect(await screen.findByRole('status')).toHaveTextContent('Aún no está registrado en el servidor.');
+    expect(await screen.findByRole('status')).toHaveTextContent('Aún no está registrada en el servidor.');
   });
 
-  it('shows the values decoded from a QR in the invoice form without exposing its raw content', async () => {
+  it('shows the values decoded from a QR in the QR dialog without exposing its raw content', async () => {
     const { decoder } = setup({ qrContent: 'NumFac=QR-9\nFecFac=2026-11-20\nHorFac=12:30:00\nNitFac=900123456\nDocAdq=123456789\nValFac=1234567\nValIva=19\nValOtroIm=0\nValTolFac=1234586' });
     await prepareQrCapture();
     expect(decoder.openCamera).toHaveBeenCalledOnce();
-    expect(await screen.findByText('Datos del formulario extraídos del QR')).toBeInTheDocument();
+    expect(await screen.findByText('Revisa los datos leídos')).toBeInTheDocument();
+    expect(screen.getByRole('combobox', { name: 'Vehículo y asignación' })).toHaveTextContent('ABC123');
     expect(screen.getByRole('textbox', { name: 'Número de factura' })).toHaveValue('QR-9');
     expect(screen.getByRole('textbox', { name: 'NIT del emisor' })).toHaveValue('900123456');
     expect(screen.queryByText(/NumFac=QR-9/)).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Volver al registro manual' }));
+    expect(await screen.findByRole('textbox', { name: 'Número de factura' })).toHaveValue('');
+  });
+
+  it('preserves the manual draft and image when QR is read and then discarded', async () => {
+    setup({ qrContent: 'NumFac=QR-9\nFecFac=2026-11-20\nHorFac=12:30:00\nNitFac=900123456\nDocAdq=123456789\nValFac=1234567\nValIva=19\nValOtroIm=0\nValTolFac=1234586' });
+    await chooseAssignment();
+    fireEvent.change(screen.getByRole('textbox', { name: 'Número de factura' }), { target: { value: 'BORRADOR-LOCAL-8' } });
+    const manualImage = new File(['manual image'], 'manual.jpg', { type: 'image/jpeg' });
+    await userEvent.upload(screen.getByLabelText('Imagen de factura obligatoria'), manualImage);
+
+    await userEvent.click(screen.getByRole('button', { name: 'Registrar desde QR' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Abrir cámara' }));
+    await screen.findByRole('button', { name: 'Guardar QR en este dispositivo' });
+    expect(screen.getByRole('dialog', { name: 'Registrar factura desde QR' })).toBeVisible();
+    expect(await screen.findByText('Revisa los datos leídos')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Volver al registro manual' }));
+
+    expect(await screen.findByRole('textbox', { name: 'Número de factura' })).toHaveValue('BORRADOR-LOCAL-8');
+    expect(screen.getByText('manual.jpg')).toBeInTheDocument();
   });
 
   it('does not offer capture when the offline context has no cached assignments', () => {
@@ -117,14 +143,14 @@ describe('offline invoice capture page', () => {
   it('blocks capture when the signed credential is invalid and reports quota exhaustion', async () => {
     const invalid = setup({ verify: vi.fn(async () => null) });
     await prepareQrCapture();
-    await userEvent.click(screen.getByRole('button', { name: 'Guardar en este dispositivo' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Guardar QR en este dispositivo' }));
     expect(await screen.findByText(/La credencial venció o no pudo validarse/)).toBeInTheDocument();
     expect(invalid.save).not.toHaveBeenCalled();
     invalid.view.unmount();
 
     const full = setup({ save: async () => { throw new DOMException('Quota exceeded', 'QuotaExceededError'); } });
     await prepareQrCapture();
-    await userEvent.click(screen.getByRole('button', { name: 'Guardar en este dispositivo' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Guardar QR en este dispositivo' }));
     expect(await screen.findByText(/No hay espacio suficiente en el dispositivo/)).toBeInTheDocument();
     expect(full.save).toHaveBeenCalledOnce();
   });

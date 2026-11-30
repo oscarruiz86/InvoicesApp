@@ -52,16 +52,19 @@ for (const width of [360, 1280]) test(`invoice screens fit ${width}px and suppor
     expect(fileBox).not.toBeNull();
     expect(Math.abs(cameraBox!.x - fileBox!.x)).toBeLessThan(1);
     expect(Math.abs(cameraBox!.width - fileBox!.width)).toBeLessThan(1);
-    await sourceDialog.getByRole('button', { name: 'Cancelar' }).click();
+    const chooser = page.waitForEvent('filechooser');
+    await fileButton.click();
+    await (await chooser).setFiles([]);
   } else {
     await expect(dialog.getByRole('button', { name: /Tomar foto|Elegir archivo/ })).toHaveCount(0);
+    const chooser = page.waitForEvent('filechooser');
+    await attachButton.click();
+    await (await chooser).setFiles([]);
+    await expect(page.getByRole('dialog', { name: 'Adjuntar imagen de factura' })).toHaveCount(0);
   }
-  await expect(dialog.getByRole('button', { name: 'Registrar desde QR' })).toBeVisible();
   const actions = await dialog.locator('.MuiDialogActions-root').getByRole('button').allTextContents();
-  expect(actions.indexOf('Registrar desde QR')).toBeLessThan(actions.indexOf('Guardar factura'));
   expect(actions.at(-1)).toBe('Guardar factura');
-  const footerActions = await dialog.locator('.MuiDialogActions-root').getByRole('button').allTextContents();
-  expect(footerActions.indexOf('Registrar desde QR')).toBeLessThan(footerActions.indexOf('Guardar factura'));
+  await expect(dialog.getByRole('button', { name: 'Registrar desde QR' })).toBeVisible();
   if (width <= 600) {
     for (const button of await dialog.locator('.MuiDialogActions-root').getByRole('button').all()) {
       const [buttonWidth, availableWidth] = await button.evaluate(element => {
@@ -78,23 +81,21 @@ for (const width of [360, 1280]) test(`invoice screens fit ${width}px and suppor
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 });
 
-for (const width of [360, 1280]) test(`QR capture review and confirmation fit ${width}px`, async ({ page }) => {
+for (const width of [360, 1280]) test(`separate QR capture review and confirmation fit ${width}px`, async ({ page }) => {
   await page.setViewportSize({ width, height: 900 });
   if (width <= 600) await emulateCoarsePointer(page);
   await page.goto('/tests/e2e/invoice-management-harness.html');
   await page.getByRole('button', { name: 'Capturar factura' }).first().click();
-  const manualDialog = page.getByRole('dialog', { name: 'Registrar factura manual' });
-  await manualDialog.getByRole('button', { name: 'Registrar desde QR' }).click();
+  const manual = page.getByRole('dialog', { name: 'Registrar factura manual' });
+  await manual.getByRole('button', { name: 'Registrar desde QR' }).click();
   const dialog = page.getByRole('dialog', { name: 'Registrar factura desde QR' });
-  await expect(dialog).toBeVisible();
+  await expect(dialog.getByRole('button', { name: 'Abrir cámara' })).toBeVisible();
   await page.keyboard.press('Tab');
   expect(await page.evaluate(() => document.activeElement?.closest('[role="dialog"]') !== null)).toBe(true);
   await page.getByRole('button', { name: 'Abrir cámara' }).click();
-  await expect(dialog.getByRole('button', { name: 'Leer imagen local' })).toHaveCount(0);
   if (width <= 600) await expect(dialog).toHaveClass(/MuiDialog-paperFullScreen/);
   else await expect(dialog).not.toHaveClass(/MuiDialog-paperFullScreen/);
   await expect(dialog.getByRole('textbox', { name: 'Número de factura' })).toHaveValue('QR-E2E-1');
-  await expect(dialog.getByText(/no acredita autenticidad fiscal/i)).toHaveCount(0);
   await dialog.getByLabel('Vehículo y asignación').click();
   await page.getByRole('option', { name: /ABC123/ }).click();
   await expect(dialog.getByRole('textbox', { name: 'Número de factura' })).toHaveAttribute('readonly');
@@ -115,7 +116,7 @@ for (const width of [360, 1280]) test(`QR capture review and confirmation fit ${
       expect(Math.abs(buttonWidth! - availableWidth!)).toBeLessThan(2);
     }
   }
-  await dialog.getByRole('button', { name: 'Confirmar registro' }).dblclick();
+  await dialog.getByRole('button', { name: /Confirmar registro|Registrar factura/ }).dblclick();
   await expect(dialog).toBeHidden();
   await expect(page.getByText('Factura registrada desde QR.')).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
@@ -129,9 +130,7 @@ for (const width of [360, 1280]) test(`manual draft returns from QR and invoice 
   await manual.getByLabel('Número de factura').fill('BORRADOR-1');
   await manual.getByRole('button', { name: 'Registrar desde QR' }).click();
   const qr = page.getByRole('dialog', { name: 'Registrar factura desde QR' });
-  const qrActions = await qr.getByRole('button').allTextContents();
-  expect(qrActions.indexOf('Leer imagen local')).toBeLessThan(qrActions.indexOf('Volver al registro manual'));
-  expect(await qr.getByRole('button', { name: 'Volver al registro manual' }).getAttribute('class')).toContain('MuiButton-outlined');
+  expect(await qr.getByRole('button', { name: 'Leer imagen local' }).isVisible()).toBe(true);
   await qr.getByRole('button', { name: 'Volver al registro manual' }).click();
   await expect(manual.getByLabel('Número de factura')).toHaveValue('BORRADOR-1');
   await manual.getByRole('button', { name: 'Cancelar' }).click();

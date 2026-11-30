@@ -15,9 +15,11 @@ test('stores a manual invoice while offline and restores it from IndexedDB', asy
   await page.getByLabel('Número de factura').fill('FAC-OFFLINE-E2E');
   await page.getByLabel('NIT del emisor').fill('900123456');
   await page.getByLabel('Documento del adquiriente').fill('900654321');
-  await page.getByLabel('Valor antes de impuestos').fill('100');
-  await page.getByLabel('Total').fill('119');
-  await page.getByLabel('Adjuntar imagen de factura').setInputFiles({ name: 'invoice.jpg', mimeType: 'image/jpeg', buffer: Buffer.from('test image') });
+  await page.getByLabel('Valor de factura').fill('100');
+  await page.getByLabel('Valor total').fill('119');
+  const fileChooser = page.waitForEvent('filechooser');
+  await page.getByRole('button', { name: 'Adjuntar imagen *' }).click();
+  await (await fileChooser).setFiles({ name: 'invoice.jpg', mimeType: 'image/jpeg', buffer: Buffer.from('test image') });
   await page.getByRole('button', { name: 'Guardar en este dispositivo' }).click();
   await expect(page.getByRole('status')).toContainText('Aún no está registrado en el servidor.');
   expect(apiRequests).toEqual([]);
@@ -29,20 +31,62 @@ test('stores a manual invoice while offline and restores it from IndexedDB', asy
   await expect(page.getByRole('table', { name: 'Facturas pendientes de sincronización' }).getByText('Pendiente', { exact: true })).toBeVisible();
 });
 
+test('shows image source choices only for mobile offline capture', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 800 });
+  await page.addInitScript(() => {
+    const original = window.matchMedia.bind(window);
+    window.matchMedia = (query: string) => query === '(pointer: coarse)'
+      ? { matches: true, media: query, onchange: null, addListener: () => {}, removeListener: () => {}, addEventListener: () => {}, removeEventListener: () => {}, dispatchEvent: () => false } as MediaQueryList
+      : original(query);
+  });
+  await page.goto('/tests/e2e/offline-invoice-harness.html');
+  const attachButton = page.getByRole('button', { name: 'Adjuntar imagen *' });
+  const [buttonWidth, availableWidth] = await attachButton.evaluate(element => {
+    const parent = element.parentElement!;
+    const style = getComputedStyle(parent);
+    return [element.getBoundingClientRect().width, parent.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)];
+  });
+  expect(Math.abs(buttonWidth! - availableWidth!)).toBeLessThan(2);
+  await attachButton.click();
+  const source = page.getByRole('dialog', { name: 'Adjuntar imagen de factura' });
+  await expect(source.getByRole('button', { name: 'Tomar foto' })).toBeVisible();
+  const selectFile = source.getByRole('button', { name: 'Seleccionar archivo' });
+  await expect(selectFile).toBeVisible();
+  const fileChooser = page.waitForEvent('filechooser');
+  await selectFile.click();
+  await (await fileChooser).setFiles([]);
+});
+
 test('captures a QR offline without claiming local authenticity and preserves its raw content', async ({ page, context }) => {
   await page.goto('/tests/e2e/offline-invoice-harness.html');
+  await page.setViewportSize({ width: 360, height: 800 });
   await context.setOffline(true);
-  await page.getByRole('tab', { name: 'Código QR' }).click();
   await page.getByRole('combobox', { name: 'Vehículo y asignación' }).click();
   await page.getByRole('option', { name: /ABC123/ }).click();
-  await page.getByRole('button', { name: 'Abrir cámara' }).click();
+  await page.getByRole('button', { name: 'Registrar desde QR' }).click();
+  const qrDialog = page.locator('[aria-labelledby="offline-qr-title"]');
+  await expect(qrDialog.getByRole('button', { name: 'Abrir cámara' })).toBeVisible();
+  await qrDialog.getByRole('button', { name: 'Abrir cámara' }).click();
+  const camera = page.locator('[aria-labelledby="offline-qr-camera-title"]');
+  await expect(camera).toHaveClass(/MuiDialog-paperFullScreen/);
+  const instruction = camera.getByRole('status');
+  await expect(instruction).toHaveCSS('white-space', 'normal');
+  const [instructionWidth, instructionScrollWidth] = await instruction.evaluate(element => [element.clientWidth, element.scrollWidth]);
+  expect(instructionScrollWidth).toBeLessThanOrEqual(instructionWidth + 1);
+  const torch = camera.getByRole('button', { name: 'Encender linterna' });
+  await expect(torch).toBeVisible();
+  await torch.click();
+  await expect(camera.getByRole('button', { name: 'Apagar linterna' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(camera).toBeHidden();
+  await expect(qrDialog).toBeVisible();
   await expect(page.getByText(/se conservará sin validar localmente/)).toBeVisible();
-  await page.getByRole('button', { name: 'Guardar en este dispositivo' }).click();
-  await expect(page.getByRole('status')).toContainText('Aún no está registrado en el servidor.');
+  await page.getByRole('button', { name: 'Guardar QR en este dispositivo' }).click();
+  await expect(page.getByRole('status')).toContainText('Aún no está registrada en el servidor.');
 
   await context.setOffline(false);
   await page.reload();
   await page.getByRole('tab', { name: /Pendientes/ }).click();
-  await expect(page.getByRole('cell', { name: 'Factura QR' })).toBeVisible();
-  await expect(page.getByRole('table', { name: 'Facturas pendientes de sincronización' }).getByText('Pendiente', { exact: true })).toBeVisible();
+  const pendingCards = page.locator('[aria-label="Facturas pendientes de sincronización"]');
+  await expect(pendingCards.getByText('Factura QR', { exact: true }).last()).toBeVisible();
+  await expect(pendingCards.getByText('Pendiente', { exact: true }).last()).toBeVisible();
 });

@@ -277,6 +277,14 @@ export function createOfflineInvoiceSubmissions(deps: { readonly repository: Off
       } catch (error) { if (error instanceof OfflineSubmissionError) throw error; throw new OfflineSubmissionError('FORBIDDEN'); }
       return deps.repository.find({ id: input.id, thirdPartyId: input.thirdPartyId, ownerSubject: actor.subject });
     },
+    async ownDetails(actor: AuthenticatedActor, input: { readonly id: string; readonly thirdPartyId: string }) {
+      const record = await this.own(actor, input);
+      if (!record) throw new OfflineSubmissionError('SUBMISSION_NOT_FOUND');
+      let fields: Record<string, string> = {};
+      try { fields = reviewFields(record); } catch { /* Preserve a safe, partial summary for invalid legacy QR data. */ }
+      return { record, reviewFields: fields, imageAvailable: record.status === 'CONFLICT' && Boolean(record.imageReference)
+        && Boolean(record.expiresAt && record.expiresAt > deps.clock.now()) };
+    },
     async ownHistory(actor: AuthenticatedActor, input: { readonly thirdPartyId: string; readonly page: number; readonly pageSize: number }) {
       if (!validId(input.thirdPartyId) || !Number.isSafeInteger(input.page) || input.page < 1
         || !Number.isSafeInteger(input.pageSize) || input.pageSize < 1 || input.pageSize > 100) throw new OfflineSubmissionError('INVALID_REQUEST');
@@ -331,7 +339,21 @@ export function createOfflineInvoiceSubmissions(deps: { readonly repository: Off
       await authorizeAdmin(actor, input.thirdPartyId, 'invoices:read');
       if (!validId(input.id)) throw new OfflineSubmissionError('INVALID_REQUEST');
       const record = await deps.repository.find({ id: input.id, thirdPartyId: input.thirdPartyId });
-      if (!record || record.status !== 'CONFLICT' || !record.imageReference) throw new OfflineSubmissionError('SUBMISSION_NOT_FOUND');
+      if (!record || record.status !== 'CONFLICT' || !record.imageReference || !record.expiresAt || record.expiresAt <= deps.clock.now()) throw new OfflineSubmissionError('SUBMISSION_NOT_FOUND');
+      try { return await deps.images.read(record.imageReference); }
+      catch { throw new OfflineSubmissionError('SUBMISSION_STORAGE_UNAVAILABLE'); }
+    },
+    async ownImage(actor: AuthenticatedActor, input: { readonly id: string; readonly thirdPartyId: string }) {
+      let record: InvoiceSubmission | null;
+      try {
+        const receipt = await deps.authorization.authorize({ actor, thirdPartyId: input.thirdPartyId, permission: 'invoices:read' });
+        if (receipt.roles.includes('THIRD_PARTY_ADMIN')) {
+          await authorizeAdmin(actor, input.thirdPartyId, 'invoices:read');
+          record = await deps.repository.find(input);
+        } else if (receipt.roles.includes('DRIVER')) record = await deps.repository.find({ ...input, ownerSubject: actor.subject });
+        else throw new OfflineSubmissionError('FORBIDDEN');
+      } catch (error) { if (error instanceof OfflineSubmissionError) throw error; throw new OfflineSubmissionError('FORBIDDEN'); }
+      if (!record || record.status !== 'CONFLICT' || !record.imageReference || !record.expiresAt || record.expiresAt <= deps.clock.now()) throw new OfflineSubmissionError('SUBMISSION_NOT_FOUND');
       try { return await deps.images.read(record.imageReference); }
       catch { throw new OfflineSubmissionError('SUBMISSION_STORAGE_UNAVAILABLE'); }
     },

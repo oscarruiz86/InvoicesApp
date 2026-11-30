@@ -25,6 +25,7 @@ import { RequestError } from '@/shared/application/request-error';
 import type { OfflineCredentialPublicJwk, OfflineCredentialVerifier, OfflineInvoiceQueuePort, OfflineInvoiceRecord } from '../application/offline-invoice-ports';
 import { synchronizeOfflineInvoices } from '../application/offline-invoice-sync';
 import { normalizeInvoiceTime } from '../application/invoice-time';
+import { offlineInvoiceLabel } from '../application/offline-invoice-label';
 import { parseInvoiceQr } from '@shared/invoice-qr';
 
 interface FormValues { assignmentId: string; vehicleId: string; invoiceDate: string; invoiceTime: string; invoiceNumber: string; issuerNit: string; buyerDocument: string;
@@ -92,7 +93,7 @@ function offlineInvoicePreview(record: OfflineInvoiceRecord): Record<string, str
       return { invoiceDate: parsed.invoiceDate, invoiceTime: parsed.invoiceTime, invoiceNumber: parsed.invoiceNumber, issuerNit: parsed.issuerNit,
         buyerDocument: parsed.buyerDocument, amount: parsed.amount, vatAmount: parsed.vatAmount, otherTaxesAmount: parsed.otherTaxesAmount,
         totalAmount: parsed.totalAmount, ...(parsed.metadata.cufe ? { cufe: parsed.metadata.cufe } : {}) };
-    } catch { return null; }
+    } catch { return Object.keys(record.payload).some(key => key !== 'qrContent') ? record.payload : null; }
   }
   return record.payload;
 }
@@ -166,6 +167,9 @@ export function InvoicesPage({ api, assignments, context, authorization, loadQrD
   const [detail, setDetail] = useState<{ generation: number; value: InvoiceDetailsDto } | null>(null);
   const [detailImage, setDetailImage] = useState<string | null>(null);
   const [imageOpen, setImageOpen] = useState(false), [detailImageLoading, setDetailImageLoading] = useState(false), [detailImageError, setDetailImageError] = useState(false);
+  const [pendingImage, setPendingImage] = useState<string | null>(null), [pendingImageOpen, setPendingImageOpen] = useState(false);
+  const [pendingImageLoading, setPendingImageLoading] = useState(false), [pendingImageError, setPendingImageError] = useState(false);
+  const pendingImageRequest = useRef<AbortController | null>(null);
   const [preview, setPreview] = useState<string | null>(null);
   const intent = useRef(0), contextGeneration = useRef(current.generation), mounted = useRef(true), idempotency = useRef<string | null>(null), submitting = useRef(false);
   const page = data?.generation === current.generation ? data.page : null;
@@ -329,6 +333,8 @@ export function InvoicesPage({ api, assignments, context, authorization, loadQrD
     return () => { active = false; controller.abort(); capture?.release(); };
   }, [api, context, safeDetail?.invoice.id, safeDetail?.invoice.imageUrl]);
   useEffect(() => () => { if (detailImage) URL.revokeObjectURL(detailImage); }, [detailImage]);
+  useEffect(() => () => { if (pendingImage) URL.revokeObjectURL(pendingImage); }, [pendingImage]);
+  useEffect(() => () => { pendingImageRequest.current?.abort(); }, []);
   useEffect(() => { const lastPage = Math.max(1, Math.ceil(pendingOfflineRecords.length / queuePageSize)); if (queuePageNumber > lastPage) setQueuePageNumber(lastPage); }, [pendingOfflineRecords.length, queuePageNumber, queuePageSize]);
   useEffect(() => { if (driverTab === 'pending' && pendingOfflineRecords.length === 0) setDriverTab('registered'); }, [driverTab, pendingOfflineRecords.length]);
   useEffect(() => { if (conflictsTotal === 0) setConflictsDialogOpen(false); }, [conflictsTotal]);
@@ -342,6 +348,23 @@ export function InvoicesPage({ api, assignments, context, authorization, loadQrD
   function clearFilters() { const clean = { q: '', vehicleId: '', vehicleLabel: '', driverId: '', driverLabel: '', dateFrom: '', dateTo: '' }; setFilterDraft(clean); setDraft(clean); setQuery(value => ({ ...value, q: undefined, vehicleId: undefined, driverId: undefined, dateFrom: undefined, dateTo: undefined, page: 1 })); setFiltersOpen(false); }
   function createDraft() { if (!has('invoices:create')) return; setError(null); setForm({ generation: current.generation, value: { ...emptyForm }, mode: 'create' }); idempotency.current = null; }
   function openQrCapture() { if (!has('invoices:create')) return; setCorrectingRecordId(null); setQrOpen(true); }
+  async function openPendingImage(record: OfflineInvoiceRecord) {
+    pendingImageRequest.current?.abort();
+    const request = new AbortController(); pendingImageRequest.current = request;
+    setPendingImage(null);
+    setPendingImageOpen(true); setPendingImageLoading(true); setPendingImageError(false);
+    if (record.image) { setPendingImage(URL.createObjectURL(record.image)); setPendingImageLoading(false); return; }
+    if (!record.serverSubmissionId || !record.remoteImageAvailable) { setPendingImageError(true); setPendingImageLoading(false); return; }
+    let capture: ReturnType<ContextStore['capture']> | undefined;
+    try { capture = context.capture(); } catch { setPendingImageError(true); setPendingImageLoading(false); return; }
+    try {
+      const blob = await api.offlineConflictImage(capture.scope, record.serverSubmissionId, AbortSignal.any([capture.signal, request.signal]));
+      if (capture.isCurrent() && !request.signal.aborted) setPendingImage(URL.createObjectURL(blob));
+      else if (!request.signal.aborted) setPendingImageError(true);
+    } catch { if (capture.isCurrent() && !request.signal.aborted) setPendingImageError(true); }
+    finally { capture.release(); if (pendingImageRequest.current === request) { pendingImageRequest.current = null; setPendingImageLoading(false); } }
+  }
+  function closePendingImage() { pendingImageRequest.current?.abort(); pendingImageRequest.current = null; setPendingImage(null); setPendingImageOpen(false); setPendingImageLoading(false); setPendingImageError(false); }
   function correctOfflineRecord(record: OfflineInvoiceRecord) {
     setCorrectingRecordId(record.id); setError(null); idempotency.current = null;
     if (record.origin === 'QR') { setForm(null); setQrOpen(true); return; }
@@ -556,7 +579,7 @@ export function InvoicesPage({ api, assignments, context, authorization, loadQrD
       {safeSourceUrl(safeForm.invoice.qrMetadata?.sourceUrl) && <Box sx={{ minWidth: 0 }}><Typography variant="caption" color="text.secondary">Link de origen QR</Typography><Link href={safeSourceUrl(safeForm.invoice.qrMetadata?.sourceUrl)!} target="_blank" rel="noopener noreferrer" sx={{ display: 'block' }}>Ir a la DIAN</Link></Box>}
     </Box>}
     <Stack spacing={1}>
-      <Button variant="outlined" disabled={busy} aria-required={safeForm.mode === 'create'} onClick={() => canCaptureFromCamera ? setImageSourceOpen(true) : fileImageInput.current?.click()}>
+      <Button variant="outlined" fullWidth disabled={busy} aria-required={safeForm.mode === 'create'} onClick={() => canCaptureFromCamera ? setImageSourceOpen(true) : fileImageInput.current?.click()}>
         Adjuntar imagen {safeForm.mode === 'create' ? '*' : '(opcional)'}
       </Button>
       <input ref={cameraImageInput} hidden type="file" accept="image/jpeg,image/png" capture="environment" aria-label="Tomar foto de factura" onChange={event => { field('image', event.target.files?.[0]); event.currentTarget.value = ''; }} />
@@ -590,14 +613,14 @@ export function InvoicesPage({ api, assignments, context, authorization, loadQrD
           {offlineSyncInProgress ? 'Sincronizando pendientes…' : 'Sincronizar pendientes'}
         </Button>
       </Stack>
-      {activeOfflineRecord && <Alert severity="info">Procesando {activeOfflineRecord.origin === 'QR' ? 'Factura QR' : `Factura ${activeOfflineRecord.payload.invoiceNumber ?? ''}`}…</Alert>}
+      {activeOfflineRecord && <Alert severity="info">Procesando {offlineInvoiceLabel(activeOfflineRecord, offlineInvoicePreview(activeOfflineRecord))}…</Alert>}
         <DataTableSurface sx={{ display: { xs: 'none', md: 'block' } }}><Table size="small" aria-label="Facturas pendientes de sincronización" sx={{
           width: '100%', tableLayout: 'fixed', '& .MuiTableCell-root': { minWidth: 0, overflowWrap: 'anywhere' },
           '& th:last-of-type, & td:last-of-type': { width: 180 },
         }}><TableHead><TableRow>
           <TableCell>Factura</TableCell><TableCell>Estado</TableCell><TableCell>Detalle</TableCell><TableCell>Acciones</TableCell>
         </TableRow></TableHead><TableBody>{visibleOfflineRecords.map(record => <TableRow key={record.id} hover>
-          <TableCell>{record.origin === 'QR' ? 'Factura QR' : `Factura ${record.payload.invoiceNumber ?? ''}`}</TableCell>
+          <TableCell>{offlineInvoiceLabel(record, offlineInvoicePreview(record))}</TableCell>
           <TableCell><Chip size="small" color={offlineRecordStatusColor(record.status)} label={offlineRecordStatusLabel[record.status]} /></TableCell>
           <TableCell>{record.message ?? (record.status === 'CONFLICT' ? 'El administrador tercero debe revisar esta factura.' : 'Aún no está confirmada en el servidor.')}</TableCell>
           <TableCell><Stack direction="row" spacing={0.5}><Button size="small" onClick={() => setPendingDetail(record)}>Ver detalle</Button>
@@ -605,7 +628,7 @@ export function InvoicesPage({ api, assignments, context, authorization, loadQrD
         </TableRow>)}</TableBody></Table></DataTableSurface>
         <Stack spacing={1} sx={{ display: { xs: 'flex', md: 'none' } }}>{visibleOfflineRecords.map(record => <Paper key={`mobile-pending-${record.id}`} variant="outlined" sx={{ p: 1.25 }}>
           <Stack spacing={0.75}><Stack direction="row" spacing={1} sx={{ justifyContent: 'space-between', alignItems: 'center' }}>
-            <Typography sx={{ fontWeight: 700 }}>{record.origin === 'QR' ? 'Factura QR' : `Factura ${record.payload.invoiceNumber ?? ''}`}</Typography>
+            <Typography sx={{ fontWeight: 700 }}>{offlineInvoiceLabel(record, offlineInvoicePreview(record))}</Typography>
             <Chip size="small" color={offlineRecordStatusColor(record.status)} label={offlineRecordStatusLabel[record.status]} />
           </Stack><Typography variant="body2">{record.message ?? (record.status === 'CONFLICT' ? 'El administrador tercero debe revisar esta factura.' : 'Aún no está confirmada en el servidor.')}</Typography>
           <Stack direction="row" spacing={0.5} useFlexGap sx={{ flexWrap: 'wrap' }}><Button size="small" onClick={() => setPendingDetail(record)}>Ver detalle</Button>
@@ -753,7 +776,7 @@ export function InvoicesPage({ api, assignments, context, authorization, loadQrD
       <DialogContent dividers><Stack spacing={1.25} sx={{ pt: 0.5 }}>
         {pendingDetail && <>
           <Stack direction="row" spacing={1} sx={{ alignItems: 'center', flexWrap: 'wrap' }}>
-            <Typography sx={{ fontWeight: 700 }}>{pendingDetail.origin === 'QR' ? 'Factura capturada desde QR' : `Factura ${pendingPreview?.invoiceNumber ?? ''}`}</Typography>
+            <Typography sx={{ fontWeight: 700 }}>{offlineInvoiceLabel(pendingDetail, pendingPreview)}</Typography>
             <Chip size="small" label={{ PENDING: 'Pendiente', SENDING: 'Enviando', RETRYABLE_FAILURE: 'Error temporal', REQUIRES_CORRECTION: 'Requiere corrección', CONFLICT: 'En revisión', SYNCHRONIZED: 'Sincronizada', LINKED: 'Vinculada', REJECTED: 'Rechazada' }[pendingDetail.status]}
               color={pendingDetail.status === 'REQUIRES_CORRECTION' || pendingDetail.status === 'CONFLICT' ? 'warning' : pendingDetail.status === 'RETRYABLE_FAILURE' || pendingDetail.status === 'REJECTED' ? 'error' : 'default'} />
           </Stack>
@@ -763,7 +786,7 @@ export function InvoicesPage({ api, assignments, context, authorization, loadQrD
             {pendingFields.map(([label, value]) => <Box key={label} sx={{ minWidth: 0 }}><Typography variant="caption" color="text.secondary">{label}</Typography>
               <Typography sx={{ overflowWrap: 'anywhere' }}>{['Valor antes de impuestos', 'IVA', 'Otros impuestos', 'Total'].includes(label) ? money(value) : value}</Typography></Box>)}
           </Box> : <Alert severity="warning">No fue posible extraer una vista previa. El contenido original se conserva para validación del servidor.</Alert>}
-          {pendingDetail.image && <Typography variant="body2">Imagen de factura guardada en este dispositivo.</Typography>}
+          {(pendingDetail.image || pendingDetail.remoteImageAvailable) && <Button variant="outlined" sx={{ alignSelf: 'flex-start' }} onClick={() => void openPendingImage(pendingDetail)}>Ver imagen de factura</Button>}
           {pendingDetail.message && <Alert severity={pendingDetail.status === 'RETRYABLE_FAILURE' || pendingDetail.status === 'REQUIRES_CORRECTION' ? 'warning' : 'info'}>{pendingDetail.message}</Alert>}
         </>}
       </Stack></DialogContent>
@@ -772,6 +795,8 @@ export function InvoicesPage({ api, assignments, context, authorization, loadQrD
         {pendingDetail?.status === 'REQUIRES_CORRECTION' && <Button variant="contained" onClick={() => correctOfflineRecord(pendingDetail)}>Corregir factura</Button>}
       </DialogActions>
     </Dialog>
+    <ImageViewerDialog open={pendingImageOpen} title="Imagen de la factura pendiente" src={pendingImage} alt="Imagen adjunta al registro offline" loading={pendingImageLoading} error={pendingImageError}
+      onClose={closePendingImage} />
     <ListFilterDialog open={filtersOpen} onClose={() => setFiltersOpen(false)} onApply={applyFilters} title="Filtrar facturas" leadingAction={<Button onClick={clearFilters}>Limpiar</Button>}>
       <Box sx={{ pt: 1, display: 'grid', gridTemplateColumns: { xs: 'minmax(0, 1fr)', sm: 'repeat(2, minmax(0, 1fr))' }, gap: 1.5 }}>
       <TextField fullWidth sx={{ gridColumn: { sm: '1 / -1' } }} label="Número o NIT" value={filterDraft.q} onChange={event => setFilterDraft(value => ({ ...value, q: event.target.value }))} />
@@ -801,9 +826,9 @@ export function InvoicesPage({ api, assignments, context, authorization, loadQrD
       <DialogTitle id="invoice-image-source-title">Adjuntar imagen de factura</DialogTitle>
       <DialogContent><Typography>¿Cómo quieres agregar la imagen?</Typography></DialogContent>
       <DialogActions sx={{ flexDirection: { xs: 'column', sm: 'row' }, alignItems: 'stretch', '& > :not(style)': { width: { xs: '100%', sm: 'auto' }, ml: { xs: '0 !important', sm: undefined } } }}>
-        {canCaptureFromCamera && <Button variant="outlined" onClick={() => { setImageSourceOpen(false); cameraImageInput.current?.click(); }}>Tomar foto</Button>}
-        <Button variant="outlined" onClick={() => { setImageSourceOpen(false); fileImageInput.current?.click(); }}>Seleccionar archivo</Button>
-        <Button onClick={() => setImageSourceOpen(false)}>Cancelar</Button>
+        {canCaptureFromCamera && <Button fullWidth variant="outlined" onClick={() => { setImageSourceOpen(false); cameraImageInput.current?.click(); }}>Tomar foto</Button>}
+        <Button fullWidth variant="outlined" onClick={() => { setImageSourceOpen(false); fileImageInput.current?.click(); }}>Seleccionar archivo</Button>
+        <Button fullWidth onClick={() => setImageSourceOpen(false)}>Cancelar</Button>
       </DialogActions>
     </Dialog>
     <FormDialog open={Boolean(safeDetail)} onClose={() => { setImageOpen(false); setDetail(null); }} maxWidth="md" title="Detalle de factura" actions={<><Button onClick={() => { setImageOpen(false); setDetail(null); }}>Cerrar</Button>{safeDetail?.editability.available && has('invoices:update') && <Button variant="contained" onClick={() => { editDraft(safeDetail.invoice); setDetail(null); }}>Editar</Button>}</>}>
@@ -844,11 +869,16 @@ export function InvoicesPage({ api, assignments, context, authorization, loadQrD
           onChange={event => setResolutionReason(event.target.value)} slotProps={{ htmlInput: { maxLength: 500 } }} />
       </Stack>
     </FormDialog>
-    {has('invoices:create') && <InvoiceQrCapture open={qrOpen} api={api} loadDecoder={loadQrDecoder} assignments={options} context={context} offlineCredentialPublicJwks={offlineCredentialPublicJwks}
-      offlineQueue={offlineQueue} verifyCredential={verifyCredential}
+    {has('invoices:create') && <InvoiceQrCapture open={qrOpen} api={api} loadDecoder={loadQrDecoder} assignments={options} context={context}
+      offlineCredentialPublicJwks={offlineCredentialPublicJwks} offlineQueue={offlineQueue} verifyCredential={verifyCredential}
       initialAssignment={correctingRecordId ? offlineRecords.find(record => record.id === correctingRecordId && record.origin === 'QR') : undefined}
-      onClose={() => { setQrOpen(false); setCorrectingRecordId(null); setForm(null); }} onBackToManual={() => { setQrOpen(false); setCorrectingRecordId(null); if (!form) setForm({ generation: current.generation, mode: 'create', value: { ...emptyForm } }); }} onSaved={() => { if (correctingRecordId) { void offlineQueue.remove(correctingRecordId); setCorrectingRecordId(null); }
+      onClose={() => { setQrOpen(false); setCorrectingRecordId(null); setForm(null); }}
+      onBackToManual={() => { setQrOpen(false); setCorrectingRecordId(null); if (!form) setForm({ generation: current.generation, mode: 'create', value: { ...emptyForm } }); }}
+      onSaved={() => {
+        if (correctingRecordId) { void offlineQueue.remove(correctingRecordId); setCorrectingRecordId(null); }
         setNotice(typeof navigator !== 'undefined' && !navigator.onLine
-          ? 'Lectura QR guardada en este dispositivo con una identidad nueva. Pendiente de sincronización.' : 'Factura registrada desde QR.'); if (navigator.onLine) void load(); }} />}
+          ? 'Lectura QR guardada en este dispositivo con una identidad nueva. Pendiente de sincronización.' : 'Factura registrada desde QR.');
+        if (navigator.onLine) void load();
+      }} />}
   </Stack>;
 }
