@@ -112,6 +112,19 @@ describe('Mongo invoice submission repository', () => {
     await expect(repo.find({ id: input.id, thirdPartyId: input.thirdPartyId })).resolves.toMatchObject({ imageReference: null, status: 'LINKED' });
   });
 
+  it('durably schedules cleanup when a missing image reference is cleared for correction', async () => {
+    const repo = repository();
+    const created = await repo.create({ ...input, imageReference: reference });
+    const corrected = await repo.transition({ current: created, expectedVersion: 1, status: 'REQUIRES_CORRECTION',
+      resolutionReason: 'Vuelve a adjuntar la imagen.', imageReference: null, now: input.now });
+
+    expect(corrected).toMatchObject({ status: 'REQUIRES_CORRECTION', imageReference: null });
+    await expect(repo.pendingImageCleanup(10)).resolves.toEqual([{ submissionId: input.id, reference }]);
+    await repo.completeImageCleanup(input.id);
+    await expect(repo.pendingImageCleanup(10)).resolves.toEqual([]);
+    await expect(repo.find({ id: input.id, thirdPartyId: input.thirdPartyId })).resolves.toMatchObject({ status: 'REQUIRES_CORRECTION', imageReference: null });
+  });
+
   it('rejects reuse of an idempotency key with different contents', async () => {
     const repo = repository();
     await repo.create(input);

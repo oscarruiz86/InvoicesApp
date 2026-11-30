@@ -30,6 +30,7 @@ function submission(status: InvoiceSubmission['status'] = 'PENDING', causes: rea
 function setup(input: { readonly assignmentStatus?: 'ACTIVE' | 'CLOSED' | 'MISSING'; readonly duplicateCauses?: readonly ('BUSINESS_DUPLICATE' | 'CUFE_DUPLICATE' | 'ASSIGNMENT_CLOSED')[];
   readonly roles?: readonly string[]; readonly existing?: InvoiceSubmission; readonly createError?: Error; readonly stageError?: Error }) {
   let current = input.existing ?? null;
+  const stagedImageKeys = new Set(input.existing?.imageReference ? [input.existing.imageReference.key] : []);
   const auth = { authorize: vi.fn(async () => ({ roles: input.roles ?? ['DRIVER'], policyVersion: '1', contextRevision: '1' })) } as unknown as InvoiceAuthorizationPort;
   const repository = {
     findByIdentity: vi.fn(async () => current),
@@ -66,8 +67,9 @@ function setup(input: { readonly assignmentStatus?: 'ACTIVE' | 'CLOSED' | 'MISSI
       current = transitionInvoiceSubmission({ current, expectedVersion: exception.expectedVersion, status: 'SYNCHRONIZED', resultInvoiceId: id('9'),
         resolutionReason: exception.reason, now }); return { id: id('9') };
     }) } as unknown as ReturnType<typeof createInvoices>;
-  const images = { stage: vi.fn(async () => { if (input.stageError) throw input.stageError; return reference; }), read: vi.fn(async () => image),
-    remove: vi.fn(async () => {}) } as unknown as ReturnType<typeof createSubmissionImageStorage>;
+  const images = { stage: vi.fn(async () => { if (input.stageError) throw input.stageError; stagedImageKeys.add(reference.key); return reference; }),
+    read: vi.fn(async () => { if (!stagedImageKeys.has(reference.key)) throw Object.assign(new Error('missing'), { code: 'ENOENT' }); return image; }),
+    remove: vi.fn(async (imageReference: typeof reference) => { stagedImageKeys.delete(imageReference.key); }) } as unknown as ReturnType<typeof createSubmissionImageStorage>;
   const syncFacts = { assignment: vi.fn(async () => input.assignmentStatus === 'MISSING' ? { status: 'MISSING' as const }
     : { status: input.assignmentStatus ?? 'ACTIVE', facts }),
     historyAssignments: vi.fn(async () => [{ assignmentId: id('c'), driverName: 'Ana conductora', vehiclePlate: 'ABC123' }]),
@@ -96,9 +98,32 @@ describe('offline invoice submission intake', () => {
 
     expect(failure).toMatchObject({ code: 'SUBMISSION_STORAGE_UNAVAILABLE', reference: expect.stringMatching(/^[0-9a-f-]{36}$/) });
     expect(setupValue.current()).toMatchObject({ status: 'PENDING', idempotencyKey: 'offline-key-1' });
+    expect(setupValue.images.remove).not.toHaveBeenCalled();
     expect(setupValue.diagnostics.error).toHaveBeenCalledWith(expect.objectContaining({ stage: 'invoice_persist', origin: 'MANUAL', errorCode: 'INVOICE_STORAGE_UNAVAILABLE' }));
     expect(JSON.stringify(setupValue.diagnostics.error.mock.calls)).not.toContain('private backend detail');
     expect(JSON.stringify(setupValue.diagnostics.error.mock.calls)).not.toContain('900111222');
+  });
+
+  it('keeps the uploaded image in temporary storage after persistence failure so a retry can read it', async () => {
+    const setupValue = setup({ createError: Object.assign(new Error('temporary database failure'), { code: 'INVOICE_STORAGE_UNAVAILABLE' }) });
+    const command = { thirdPartyId: id('b'), origin: 'MANUAL' as const, assignmentId: id('c'), vehicleId: id('d'), payload, image,
+      idempotencyKey: 'offline-image-retention' };
+    await expect(setupValue.service.submit(actor, command)).rejects.toMatchObject({ code: 'SUBMISSION_STORAGE_UNAVAILABLE' });
+    vi.mocked(setupValue.invoices.create).mockResolvedValueOnce({ id: id('9') } as never);
+
+    await expect(setupValue.service.submit(actor, command)).resolves.toMatchObject({ status: 'SYNCHRONIZED' });
+    expect(setupValue.images.read).toHaveBeenCalledTimes(2);
+    expect(setupValue.images.remove).not.toHaveBeenCalled();
+  });
+
+  it('does not remove the persisted image when invoice processing ends in an idempotency conflict', async () => {
+    const setupValue = setup({ createError: Object.assign(new Error('different invoice request'), { code: 'IDEMPOTENCY_CONFLICT' }) });
+    const result = await setupValue.service.submit(actor, { thirdPartyId: id('b'), origin: 'MANUAL', assignmentId: id('c'), vehicleId: id('d'), payload, image,
+      idempotencyKey: 'offline-idempotency-image' });
+
+    expect(result.status).toBe('REQUIRES_CORRECTION');
+    expect(setupValue.images.remove).not.toHaveBeenCalled();
+    await expect(setupValue.images.read(reference)).resolves.toMatchObject({ sha256: image.sha256 });
   });
 
   it('identifies a QR image staging failure without logging its QR payload', async () => {
@@ -185,6 +210,45 @@ describe('offline invoice submission intake', () => {
     await expect(setupValue.service.submit(actor, command)).resolves.toMatchObject({ status: 'SYNCHRONIZED', resultInvoiceId: id('9') });
     expect(vi.mocked(setupValue.invoices.createQrFromOfflineSubmission).mock.calls.map(call => call[1].idempotencyKey))
       .toEqual([command.idempotencyKey, command.idempotencyKey]);
+  });
+
+  it('synchronizes a QR submission when its previously staged optional image is missing', async () => {
+    const cufe = 'a'.repeat(96);
+    const qrContent = `NumFac=QR-2;FecFac=2026-11-20;HorFac=12:30:00-05:00;NitFac=900111222;DocAdq=900333444;ValFac=100.00;ValIva=19.00;ValOtroIm=0.00;ValTolFac=119.00;CUFE=${cufe}`;
+    const setupValue = setup({ createError: Object.assign(new Error('temporary'), { code: 'AUTHORIZATION_UNAVAILABLE' }) });
+    vi.mocked(setupValue.invoices.previewQr).mockResolvedValue(parseInvoiceQr(qrContent) as never);
+    vi.mocked(setupValue.invoices.createQrFromOfflineSubmission).mockRejectedValueOnce(Object.assign(new Error('temporary'), { code: 'AUTHORIZATION_UNAVAILABLE' }));
+    const command = { thirdPartyId: id('b'), origin: 'QR' as const, assignmentId: id('c'), vehicleId: id('d'), payload: { qrContent }, image,
+      idempotencyKey: 'offline-qr-missing-image' };
+    await expect(setupValue.service.submit(actor, command)).rejects.toBeInstanceOf(OfflineSubmissionError);
+    vi.mocked(setupValue.images.read).mockRejectedValueOnce(Object.assign(new Error('missing'), { code: 'ENOENT' }));
+
+    await expect(setupValue.service.submit(actor, command)).resolves.toMatchObject({ status: 'SYNCHRONIZED' });
+    expect(setupValue.invoices.createQrFromOfflineSubmission).toHaveBeenCalledTimes(2);
+    expect(vi.mocked(setupValue.invoices.createQrFromOfflineSubmission).mock.calls[1][1]).not.toHaveProperty('image');
+  });
+
+  it('moves a manual submission with a missing required image to correction and clears the broken reference', async () => {
+    const setupValue = setup({ createError: Object.assign(new Error('temporary'), { code: 'AUTHORIZATION_UNAVAILABLE' }) });
+    const command = { thirdPartyId: id('b'), origin: 'MANUAL' as const, assignmentId: id('c'), vehicleId: id('d'), payload, image,
+      idempotencyKey: 'offline-manual-missing-image' };
+    await expect(setupValue.service.submit(actor, command)).rejects.toBeInstanceOf(OfflineSubmissionError);
+    vi.mocked(setupValue.images.read).mockRejectedValueOnce(Object.assign(new Error('missing'), { code: 'IMAGE_NOT_FOUND' }));
+
+    const result = await setupValue.service.submit(actor, command);
+
+    expect(result).toMatchObject({ status: 'REQUIRES_CORRECTION', imageReference: null,
+      resolutionReason: expect.stringContaining('Adjunta nuevamente la imagen') });
+    expect(setupValue.invoices.createFromOfflineSubmission).toHaveBeenCalledOnce();
+  });
+
+  it('returns a correlated idempotency conflict instead of retrying a different payload under the same key', async () => {
+    const setupValue = setup({ existing: submission() });
+    await expect(setupValue.service.submit(actor, { thirdPartyId: id('b'), origin: 'MANUAL', assignmentId: id('c'), vehicleId: id('d'),
+      payload: { ...payload, invoiceNumber: 'F-OTHER' }, image, idempotencyKey: 'offline-key-1' }))
+      .rejects.toMatchObject({ code: 'IDEMPOTENCY_CONFLICT', reference: expect.any(String) });
+    expect(setupValue.invoices.createFromOfflineSubmission).not.toHaveBeenCalled();
+    expect(setupValue.diagnostics.error).toHaveBeenCalledWith(expect.objectContaining({ errorCode: 'IDEMPOTENCY_CONFLICT', submissionId: id('a') }));
   });
 
   it('allows a DRIVER to read only an owned submission and denies other roles', async () => {

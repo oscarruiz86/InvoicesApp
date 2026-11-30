@@ -37,14 +37,15 @@ function fail(error: unknown, operation: InvoiceOperation | 'general' = 'general
     const status = error.code === 'INVALID_REQUEST' ? 400 : error.code === 'FORBIDDEN' ? 403 : error.code === 'SUBMISSION_NOT_FOUND' ? 404
       : error.code === 'IDEMPOTENCY_CONFLICT' || error.code === 'SUBMISSION_VERSION_CONFLICT' ? 409 : 503;
     const message = error.code === 'FORBIDDEN' ? 'No tienes permiso para registrar esta factura.'
-      : status === 409 ? 'La identidad del envío cambió o el registro tuvo otra actualización.'
+      : error.code === 'IDEMPOTENCY_CONFLICT' ? 'La clave de sincronización ya está asociada a otros datos. El envío no se reintentará automáticamente; revisa el borrador antes de volver a presentarlo.'
+      : status === 409 ? 'El registro tuvo otra actualización. Consulta su estado antes de volver a intentarlo.'
         : error.code === 'AUTHORIZATION_UNAVAILABLE' ? 'No se pudo validar tu autorización temporalmente. La factura se conserva para reintento.'
           : error.code === 'SUBMISSION_STORAGE_UNAVAILABLE' ? 'No se pudo guardar o confirmar la factura. Se conserva para reintento.'
             : error.code === 'SUBMISSION_PROCESSING_UNAVAILABLE' ? 'Ocurrió un problema interno al procesar la factura. Se conserva para reintento.'
             : status === 503 ? 'El servicio no pudo procesar la factura temporalmente. Se conserva para reintento.'
               : 'No fue posible procesar el envío.';
     const retryable = ['SUBMISSION_STORAGE_UNAVAILABLE', 'SUBMISSION_PROCESSING_UNAVAILABLE', 'AUTHORIZATION_UNAVAILABLE'].includes(error.code);
-    return Response.json({ error: { code: error.code, message, ...(retryable ? { retryable: true } : {}), ...(error.reference ? { reference: error.reference } : {}) } },
+    return Response.json({ error: { code: error.code, message, ...(retryable ? { retryable: true } : error.code === 'IDEMPOTENCY_CONFLICT' ? { retryable: false } : {}), ...(error.reference ? { reference: error.reference } : {}) } },
       { status, headers: { 'Cache-Control': 'no-store' } });
   }
   return errorResponse(error);

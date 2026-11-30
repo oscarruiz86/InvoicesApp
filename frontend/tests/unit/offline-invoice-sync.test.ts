@@ -43,6 +43,29 @@ describe('offline invoice synchronization', () => {
     expect(updates[1]?.message).not.toContain('private raw QR value');
   });
 
+  it('keeps an idempotency conflict as a correction and continues with the next invoice', async () => {
+    vi.stubGlobal('navigator', { onLine: true });
+    const first: OfflineInvoiceRecord = { id: 'local-conflict', subject: 'driver-1', thirdPartyId: 'b'.repeat(24), origin: 'MANUAL',
+      assignmentId: 'a'.repeat(24), vehicleId: 'c'.repeat(24), payload: { invoiceNumber: 'F-1' }, image: new Blob(['image'], { type: 'image/jpeg' }),
+      status: 'PENDING', createdAt: '2026-11-23T12:00:00Z', idempotencyKey: 'stable-conflict-key' };
+    const second: OfflineInvoiceRecord = { ...first, id: 'local-next', payload: { invoiceNumber: 'F-2' }, idempotencyKey: 'next-key' };
+    const updates: OfflineInvoiceRecord[] = [];
+    const queue = { recoverInterrupted: vi.fn(async () => [first, second]), update: vi.fn(async (value: OfflineInvoiceRecord) => { updates.push(value); }),
+      remove: vi.fn(async () => {}) } as unknown as OfflineInvoiceQueuePort;
+    const api = { submitOffline: vi.fn()
+      .mockRejectedValueOnce(new RequestError('IDEMPOTENCY_CONFLICT', [], { message: 'internal detail', reference: 'support-ref', retryable: false }))
+      .mockResolvedValueOnce({ id: 'server-next', status: 'SYNCHRONIZED' }) } as unknown as InvoiceApi;
+
+    const summary = await synchronizeOfflineInvoices({ api, queue, scope: { kind: 'organization', companyId: null, thirdPartyId: first.thirdPartyId },
+      subject: first.subject, thirdPartyId: first.thirdPartyId, signal: new AbortController().signal });
+
+    expect(api.submitOffline).toHaveBeenCalledTimes(2);
+    expect(updates.find(value => value.id === first.id && value.status === 'REQUIRES_CORRECTION')).toMatchObject({ payload: first.payload, image: first.image,
+      message: expect.stringContaining('no se reintentará automáticamente') });
+    expect(queue.remove).toHaveBeenCalledWith(second.id);
+    expect(summary).toMatchObject({ attempted: 2, requiresCorrection: 1, synchronized: 1 });
+  });
+
   it('never displays or synchronizes a record returned for another subject or third party', async () => {
     vi.stubGlobal('navigator', { onLine: true });
     const own: OfflineInvoiceRecord = { id: 'own', subject: 'driver-1', thirdPartyId: 'b'.repeat(24), origin: 'QR', assignmentId: 'a'.repeat(24),

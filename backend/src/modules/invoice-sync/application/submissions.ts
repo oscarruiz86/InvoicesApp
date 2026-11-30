@@ -131,7 +131,19 @@ export function createOfflineInvoiceSubmissions(deps: { readonly repository: Off
     }
     let image: InvoiceImageInput | undefined;
     moveToStage('image_read');
-    if (record.imageReference) image = await deps.images.read(record.imageReference);
+    if (record.imageReference) {
+      try { image = await deps.images.read(record.imageReference); }
+      catch (error) {
+        const code = codeOf(error);
+        if (!['ENOENT', 'IMAGE_NOT_FOUND'].includes(code)) throw error;
+        if (record.origin === 'MANUAL') {
+          return transition(record, { current: record, expectedVersion: record.version, status: 'REQUIRES_CORRECTION', now: deps.clock.now(),
+            resolutionReason: 'La imagen temporal ya no está disponible. Adjunta nuevamente la imagen de la factura para sincronizarla.', imageReference: null });
+        }
+        // A QR image is optional; invoice persistence will schedule cleanup of this stale reference.
+        image = undefined;
+      }
+    }
     moveToStage('invoice_persist');
     try {
       const invoice = record.origin === 'MANUAL'
@@ -144,6 +156,10 @@ export function createOfflineInvoiceSubmissions(deps: { readonly repository: Off
       return result;
     } catch (error) {
       const code = codeOf(error);
+      if (code === 'IDEMPOTENCY_CONFLICT') {
+        return transition(record, { current: record, expectedVersion: record.version, status: 'REQUIRES_CORRECTION', now: deps.clock.now(),
+          resolutionReason: `La clave de sincronización está asociada a otros datos. Referencia de soporte: ${reference}.` });
+      }
       if (code === 'INVOICE_DUPLICATE') {
         const fresh = await deps.facts.duplicates({ thirdPartyId: record.thirdPartyId, issuerNit: parsed?.issuerNit ?? record.payload.issuerNit!,
           invoiceNumber: parsed?.invoiceNumber ?? record.payload.invoiceNumber!, ...(parsed?.metadata.cufe ? { cufe: parsed.metadata.cufe } : {}) });
@@ -204,7 +220,10 @@ export function createOfflineInvoiceSubmissions(deps: { readonly repository: Off
         diagnostic({ reference, stage, origin: command.origin, error });
         throw new OfflineSubmissionError('SUBMISSION_STORAGE_UNAVAILABLE', reference);
       }
-      if (existing && existing.requestHash !== requestHash) throw new OfflineSubmissionError('IDEMPOTENCY_CONFLICT');
+      if (existing && existing.requestHash !== requestHash) {
+        diagnostic({ reference, stage, origin: command.origin, submissionId: existing.id, error: new Error('IDEMPOTENCY_CONFLICT') });
+        throw new OfflineSubmissionError('IDEMPOTENCY_CONFLICT', reference);
+      }
       const setStage = (value: OfflineSubmissionStage) => { stage = value; };
       if (existing) {
         submissionId = existing.id;
@@ -218,6 +237,7 @@ export function createOfflineInvoiceSubmissions(deps: { readonly repository: Off
       const id = deps.ids.next();
       submissionId = id;
       let imageReference: InvoiceSubmission['imageReference'] = null;
+      let submissionPersisted = false;
       try {
         if (command.image) { stage = 'image_stage'; imageReference = await deps.images.stage({ submissionId: id, thirdPartyId: command.thirdPartyId, vehicleId: command.vehicleId, image: command.image }); }
       } catch (error) {
@@ -229,6 +249,7 @@ export function createOfflineInvoiceSubmissions(deps: { readonly repository: Off
         const submission = await deps.repository.create({ id, ownerSubject: actor.subject, thirdPartyId: command.thirdPartyId, origin: command.origin,
           assignmentId: command.assignmentId, vehicleId: command.vehicleId, idempotencyKey: command.idempotencyKey, requestHash,
           payload: command.payload, imageReference, now: deps.clock.now() });
+        submissionPersisted = true;
         if (submission.id !== id && imageReference) await discardStage({ id, thirdPartyId: command.thirdPartyId, ownerSubject: actor.subject, reference: imageReference });
         try { return await process(actor, submission, reference, setStage); }
         catch (error) {
@@ -237,8 +258,12 @@ export function createOfflineInvoiceSubmissions(deps: { readonly repository: Off
           throw new OfflineSubmissionError(temporaryFailureCode(stage, error), reference);
         }
       } catch (error) {
-        if (imageReference) await discardStage({ id, thirdPartyId: command.thirdPartyId, ownerSubject: actor.subject, reference: imageReference });
-        if (codeOf(error) === 'IDEMPOTENCY_CONFLICT') throw new OfflineSubmissionError('IDEMPOTENCY_CONFLICT');
+        // Once the submission points at the staged image, processing failures must retain it for retry.
+        if (imageReference && !submissionPersisted) await discardStage({ id, thirdPartyId: command.thirdPartyId, ownerSubject: actor.subject, reference: imageReference });
+        if (codeOf(error) === 'IDEMPOTENCY_CONFLICT') {
+          diagnostic({ reference, stage, origin: command.origin, submissionId, error });
+          throw new OfflineSubmissionError('IDEMPOTENCY_CONFLICT', reference);
+        }
         if (error instanceof OfflineSubmissionError) throw error;
         diagnostic({ reference, stage, origin: command.origin, submissionId, error });
         throw new OfflineSubmissionError(temporaryFailureCode(stage, error), reference);
