@@ -23,6 +23,8 @@ export interface OfflineSubmissionDto {
   readonly causes: readonly ('BUSINESS_DUPLICATE' | 'CUFE_DUPLICATE' | 'ASSIGNMENT_CLOSED')[]; readonly candidateInvoiceIds: readonly string[];
   readonly status: OfflineSubmissionState; readonly version: number; readonly createdAt: string; readonly expiresAt: string | null;
   readonly resultInvoiceId: string | null; readonly resolutionReason: string | null;
+  readonly reviewFields?: Partial<Record<'invoiceDate' | 'invoiceTime' | 'invoiceNumber' | 'issuerNit' | 'buyerDocument' | 'amount' | 'vatAmount' | 'otherTaxesAmount' | 'totalAmount', string>>;
+  readonly imageAvailable?: boolean;
 }
 export interface OfflineInvoiceConflictCandidateDto {
   readonly id: string; readonly invoiceNumber: string; readonly issuerNit: string; readonly invoiceDate: string;

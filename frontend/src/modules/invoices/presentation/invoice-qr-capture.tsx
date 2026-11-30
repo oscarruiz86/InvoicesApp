@@ -177,11 +177,13 @@ export function InvoiceQrCapture({ open, api, loadDecoder, assignments, context,
             <Box sx={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', pointerEvents: 'none' }}>
               <Box data-testid="qr-scan-frame" sx={{ width: 'min(66vw, 60dvh, 320px)', aspectRatio: '1', border: '3px solid', borderColor: 'warning.main', borderRadius: 2, boxShadow: '0 0 0 9999px rgba(0,0,0,.2)' }} />
             </Box>
-            <Typography role="status" sx={{ position: 'absolute', top: 2, left: 2, right: 2, textAlign: 'center', p: 1, color: 'common.white', bgcolor: 'rgba(0,0,0,.55)' }}>Encuadra el código QR dentro del marco.</Typography>
+            <Typography role="status" sx={{ position: 'absolute', top: 2, left: 2, right: 2, boxSizing: 'border-box', maxWidth: '100%', textAlign: 'center', whiteSpace: 'normal', overflowWrap: 'anywhere', px: 1.5, py: 1, fontSize: 'clamp(.9rem, 4.5vw, 1.15rem)', lineHeight: 1.3, color: 'common.white', bgcolor: 'rgba(0,0,0,.62)' }}>
+              Encuadra el código QR dentro del marco.
+            </Typography>
             <Stack spacing={1} sx={{ position: 'absolute', bottom: 'calc(16px + env(safe-area-inset-bottom))', left: 2, right: 2 }}>
-              {torchAvailable && <Button variant="contained" color="inherit" aria-pressed={torchEnabled} onClick={() => void toggleTorch()}>{torchEnabled ? 'Apagar linterna' : 'Encender linterna'}</Button>}
-              <Button variant="contained" onClick={closeCamera}>Detener cámara</Button>
-              {onBackToManual && <Button variant="contained" onClick={() => { reset(); onBackToManual(); }}>Volver al registro manual</Button>}
+              {torchAvailable && <Button fullWidth variant="contained" color="inherit" aria-pressed={torchEnabled} onClick={() => void toggleTorch()}>{torchEnabled ? 'Apagar linterna' : 'Encender linterna'}</Button>}
+              <Button fullWidth variant="contained" onClick={closeCamera}>Detener cámara</Button>
+              {onBackToManual && <Button fullWidth variant="contained" onClick={() => { reset(); onBackToManual(); }}>Volver al registro manual</Button>}
             </Stack>
           </Box>}
           {cameraRequested && !mobile && <Box sx={{ bgcolor: 'common.black', borderRadius: 1, overflow: 'hidden', maxHeight: 360 }}>
@@ -214,7 +216,7 @@ export function InvoiceQrCapture({ open, api, loadDecoder, assignments, context,
           </TextField>
           {selected && <Typography variant="body2">Asignación seleccionada: {selected.status.toLowerCase()} desde {selected.startedAt.slice(0, 10)}.</Typography>}
           <Stack spacing={1}>
-            <Button variant="outlined" disabled={busy} onClick={() => mobile ? setAttachmentSourceOpen(true) : attachmentFileInput.current?.click()}>Adjuntar imagen aparte (opcional)</Button>
+            <Button fullWidth variant="outlined" disabled={busy} onClick={() => mobile ? setAttachmentSourceOpen(true) : attachmentFileInput.current?.click()}>Adjuntar imagen aparte (opcional)</Button>
             <input ref={attachmentCameraInput} hidden type="file" accept="image/jpeg,image/png" capture="environment" aria-label="Tomar foto adjunta de factura" onChange={event => { setAttachment(event.target.files?.[0]); event.currentTarget.value = ''; }} />
             <input ref={attachmentFileInput} hidden type="file" accept="image/jpeg,image/png" aria-label="Adjunto opcional de la factura" onChange={event => { setAttachment(event.target.files?.[0]); event.currentTarget.value = ''; }} />
           </Stack>
@@ -230,10 +232,10 @@ export function InvoiceQrCapture({ open, api, loadDecoder, assignments, context,
     <Dialog open={attachmentSourceOpen} onClose={() => setAttachmentSourceOpen(false)} fullWidth maxWidth="xs" aria-labelledby="qr-attachment-source-title">
       <DialogTitle id="qr-attachment-source-title">Adjuntar imagen aparte</DialogTitle>
       <DialogContent><Typography>¿Cómo quieres agregar la imagen?</Typography></DialogContent>
-      <DialogActions sx={{ flexDirection: { xs: 'column', sm: 'row' }, alignItems: 'stretch', '& > :not(style)': { width: { xs: '100%', sm: 'auto' } } }}>
-        <Button variant="outlined" onClick={() => { setAttachmentSourceOpen(false); attachmentCameraInput.current?.click(); }}>Tomar foto</Button>
-        <Button variant="outlined" onClick={() => { setAttachmentSourceOpen(false); attachmentFileInput.current?.click(); }}>Seleccionar archivo</Button>
-        <Button onClick={() => setAttachmentSourceOpen(false)}>Cancelar</Button>
+      <DialogActions sx={{ flexDirection: { xs: 'column', sm: 'row' }, alignItems: 'stretch', '& > :not(style)': { width: { xs: '100%', sm: 'auto' }, ml: { xs: '0 !important', sm: undefined } } }}>
+        <Button fullWidth variant="outlined" onClick={() => { setAttachmentSourceOpen(false); attachmentCameraInput.current?.click(); }}>Tomar foto</Button>
+        <Button fullWidth variant="outlined" onClick={() => { setAttachmentSourceOpen(false); attachmentFileInput.current?.click(); }}>Seleccionar archivo</Button>
+        <Button fullWidth onClick={() => setAttachmentSourceOpen(false)}>Cancelar</Button>
       </DialogActions>
     </Dialog>
   </Dialog>;

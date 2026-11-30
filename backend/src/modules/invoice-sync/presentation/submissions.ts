@@ -61,9 +61,8 @@ export async function submissionResponse(service: Service, invoiceService: Invoi
       if (idValue) {
         const { thirdPartyId } = selected.parse(params);
         const submissionId = id.parse(idValue);
-        const record = await service.own(actor, { id: submissionId, thirdPartyId });
-        if (!record) throw new OfflineSubmissionError('SUBMISSION_NOT_FOUND');
-        return Response.json(view(record), { headers: { 'Cache-Control': 'no-store' } });
+        const details = await service.ownDetails(actor, { id: submissionId, thirdPartyId });
+        return Response.json({ ...view(details.record), candidateInvoiceIds: [], reviewFields: details.reviewFields, imageAvailable: details.imageAvailable }, { headers: { 'Cache-Control': 'no-store' } });
       }
       const input = pageQuery.parse(params);
       const history = await service.ownHistory(actor, { thirdPartyId: input.thirdPartyId, page: input.page, pageSize: input.pageSize });
@@ -105,6 +104,17 @@ export async function adminSubmissionImageResponse(service: Service, actor: Auth
     for (const [key, value] of new URL(request.url).searchParams) { if (Object.hasOwn(params, key)) throw new OfflineSubmissionError('INVALID_REQUEST'); params[key] = value; }
     const { thirdPartyId } = selected.parse(params);
     const image = await service.adminImage(actor, { id: submissionId, thirdPartyId });
+    return new Response(new Uint8Array(image.data), { headers: { 'Content-Type': image.contentType, 'Content-Length': String(image.size),
+      'Cache-Control': 'no-store, private', 'X-Content-Type-Options': 'nosniff' } });
+  } catch (error) { return fail(error); }
+}
+
+export async function ownSubmissionImageResponse(service: Service, actor: AuthenticatedActor, request: Request, idValue: string): Promise<Response> {
+  try {
+    const submissionId = id.parse(idValue), params: Record<string, string> = {};
+    for (const [key, value] of new URL(request.url).searchParams) { if (Object.hasOwn(params, key)) throw new OfflineSubmissionError('INVALID_REQUEST'); params[key] = value; }
+    const { thirdPartyId } = selected.parse(params);
+    const image = await service.ownImage(actor, { id: submissionId, thirdPartyId });
     return new Response(new Uint8Array(image.data), { headers: { 'Content-Type': image.contentType, 'Content-Length': String(image.size),
       'Cache-Control': 'no-store, private', 'X-Content-Type-Options': 'nosniff' } });
   } catch (error) { return fail(error); }

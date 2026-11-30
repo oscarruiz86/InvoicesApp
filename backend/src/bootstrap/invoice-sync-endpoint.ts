@@ -4,7 +4,7 @@ import { createMongoInvoiceSubmissionRepository } from '@/modules/invoice-sync/i
 import { createMongoInvoiceSyncFactsReader } from '@/modules/invoice-sync/infrastructure/mongodb/sync-facts';
 import { createSubmissionImageStorage } from '@/modules/invoice-sync/infrastructure/submission-image-storage';
 import { createOfflineInvoiceSubmissions } from '@/modules/invoice-sync/application/submissions';
-import { adminConflictListResponse, adminSubmissionImageResponse, adminSubmissionResolutionResponse, submissionResponse } from '@/modules/invoice-sync/presentation/submissions';
+import { adminConflictListResponse, adminSubmissionImageResponse, adminSubmissionResolutionResponse, ownSubmissionImageResponse, submissionResponse } from '@/modules/invoice-sync/presentation/submissions';
 import { authorization, policyRepository } from './authorization-endpoint';
 import { authenticatedEndpoint } from './authenticated-endpoint';
 import { connectMongo } from '@/shared/infrastructure/mongodb/connection';
@@ -23,5 +23,6 @@ function endpoint(request: Request, actor: AuthenticatedActor, id?: string) { re
 export const offlineSubmissionEndpoint = authenticatedEndpoint((actor, request) => endpoint(request, actor));
 export function offlineSubmissionByIdEndpoint(id: string) { return authenticatedEndpoint((actor, request) => endpoint(request, actor, id)); }
 export const offlineConflictListEndpoint = authenticatedEndpoint((actor, request) => adminConflictListResponse(service, actor, request));
-export function offlineSubmissionImageEndpoint(id: string) { return authenticatedEndpoint((actor, request) => adminSubmissionImageResponse(service, actor, request, id)); }
+export function offlineSubmissionImageEndpoint(id: string) { return authenticatedEndpoint((actor, request) => ownSubmissionImageResponse(service, actor, request, id)); }
+export function offlineAdminSubmissionImageEndpoint(id: string) { return authenticatedEndpoint((actor, request) => adminSubmissionImageResponse(service, actor, request, id)); }
 export function offlineSubmissionResolutionEndpoint(id: string) { return authenticatedEndpoint((actor, request) => adminSubmissionResolutionResponse(service, actor, request, id)); }

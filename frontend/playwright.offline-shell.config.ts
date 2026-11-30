@@ -17,7 +17,8 @@ process.env.VITE_KEYCLOAK_URL = '';
 process.env.VITE_KEYCLOAK_REALM = '';
 process.env.VITE_KEYCLOAK_CLIENT_ID = '';
 
-const baseURL = 'http://127.0.0.1:4174';
+const port = process.env.OFFLINE_SHELL_E2E_PORT ?? '4174';
+const baseURL = `http://127.0.0.1:${port}`;
 export default defineConfig({
   testDir: './tests/e2e',
   testMatch: 'offline-shell.spec.ts',
@@ -25,9 +26,10 @@ export default defineConfig({
   fullyParallel: false,
   timeout: 45_000,
   expect: { timeout: 5_000 },
-  use: { baseURL, browserName: 'chromium', trace: 'retain-on-failure' },
+  use: { baseURL, browserName: 'chromium', trace: 'retain-on-failure', ...(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH
+    ? { launchOptions: { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH } } : {}) },
   webServer: {
-    command: 'npm run build:e2e:offline-shell && npm run start:e2e:offline-shell',
+    command: `npm run build:e2e:offline-shell && npx vite preview --host 127.0.0.1 --port ${port} --strictPort`,
     url: baseURL,
     reuseExistingServer: !process.env.CI,
     timeout: 120_000,
