@@ -64,7 +64,8 @@ export function createInvoiceSubmission(input: {
 
 export function transitionInvoiceSubmission(input: { readonly current: InvoiceSubmission; readonly expectedVersion: number;
   readonly status: InvoiceSubmissionStatus; readonly now: Date; readonly causes?: readonly InvoiceSubmissionCause[];
-  readonly candidateInvoiceIds?: readonly string[]; readonly resultInvoiceId?: string | null; readonly resolutionReason?: string | null }): InvoiceSubmission {
+  readonly candidateInvoiceIds?: readonly string[]; readonly resultInvoiceId?: string | null; readonly resolutionReason?: string | null;
+  readonly imageReference?: SubmissionImageReference | null }): InvoiceSubmission {
   const { current } = input;
   if (!Number.isSafeInteger(input.expectedVersion) || input.expectedVersion !== current.version) throw new InvoiceSubmissionError('SUBMISSION_VERSION_CONFLICT');
   if (!statuses.includes(input.status) || !validDate(input.now) || (input.causes ?? []).some(cause => !causes.includes(cause))
@@ -88,7 +89,7 @@ export function transitionInvoiceSubmission(input: { readonly current: InvoiceSu
     causes: isConflict ? [...new Set(input.causes)] : current.causes,
     candidateInvoiceIds: isConflict ? [...new Set(input.candidateInvoiceIds ?? [])] : current.candidateInvoiceIds,
     expiresAt: timeBound ? new Date(input.now.getTime() + 30 * 86_400_000) : current.expiresAt,
-    imageReference: current.imageReference,
+    imageReference: input.imageReference === undefined ? current.imageReference : input.imageReference,
     resultInvoiceId: input.resultInvoiceId ?? current.resultInvoiceId, resolutionReason: input.resolutionReason ?? current.resolutionReason,
     ...(resolved && !isConflict ? { expiresAt: null } : {}) });
 }

@@ -19,6 +19,16 @@ El cliente conserva el registro y debe reintentar con la misma `Idempotency-Key`
 
 Las fallas de persistencia usan `SUBMISSION_STORAGE_UNAVAILABLE`; las fallas técnicas inesperadas de procesamiento usan `SUBMISSION_PROCESSING_UNAVAILABLE`; y los problemas temporales de autorización usan `AUTHORIZATION_UNAVAILABLE`. Los tres son reintentables y deben incluir referencia de diagnóstico.
 
+## Adjuntos temporales e idempotencia
+
+Los adjuntos temporales offline usan el almacenamiento local ya configurado por `INVOICE_IMAGE_STORAGE_LOCAL_ROOT`; este cambio no añade almacenamiento de archivos a MongoDB. El worker `npm run invoice-sync:retention` los elimina al resolver el envío o vencer su retención. Como el entorno opera una sola instancia, la ruta local debe permanecer disponible para esa instancia y configurarse sobre un directorio persistente si los reinicios/despliegues reemplazan su disco. Si una referencia devuelve `ENOENT` o `IMAGE_NOT_FOUND`, una factura QR continúa sin imagen porque ese adjunto es opcional. Una factura MANUAL pasa a `REQUIRES_CORRECTION`, conserva los campos y solicita volver a adjuntar la imagen; no debe quedar en reintento automático.
+
+Si el backend ya persistió una submission pendiente que apunta a una imagen temporal, un error posterior al guardar la factura debe conservar ese archivo. La compensación solo elimina la imagen cuando la creación de la submission no llegó a completarse; borrarla después de un fallo de factura deja la referencia pendiente huérfana y provoca `ENOENT` en el siguiente `image_read`.
+
+Una respuesta `409 IDEMPOTENCY_CONFLICT` lleva `retryable: false` y una referencia opaca. Significa que la misma clave se presentó con otros datos; el cliente conserva el borrador, lo aparta del lote automático y requiere corrección explícita. No generar otra clave sin revisar primero si el envío anterior alcanzó a crear una factura. Un reenvío idéntico con la misma clave se reconcilia contra la factura ya persistida y no duplica el registro.
+
+Para investigar incidencias, correlacionar `reference` con `offline_invoice_submission_failure` y revisar `stage`, `origin`, `submissionId` y `errorCode`. No solicitar ni registrar payloads, imágenes ni claves idempotentes completas en tickets.
+
 ## Búsqueda de la causa
 
 Buscar el evento `offline_invoice_submission_failure` en los logs del backend usando `reference`. El evento registra `stage`, `origin`, `submissionId` cuando ya existe, `errorName`, `errorCode` y, si está disponible, un `causeCode` saneado. Las etapas actuales incluyen autorización, consulta idempotente, guardado/lectura de imagen, persistencia del submission, validación de asignación/QR, persistencia de factura y confirmación del submission.

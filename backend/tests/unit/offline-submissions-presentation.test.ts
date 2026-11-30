@@ -57,4 +57,16 @@ describe('offline submission presentation validation', () => {
     expect(await response.json()).toEqual({ error: { code: 'SUBMISSION_PROCESSING_UNAVAILABLE',
       message: 'Ocurrió un problema interno al procesar la factura. Se conserva para reintento.', retryable: true, reference } });
   });
+
+  it('returns an idempotency conflict as explicitly nonretryable with a support reference', async () => {
+    const reference = '8a7b4c4b-1bf6-45e8-a857-822dbcf63241';
+    const submissions = { submit: vi.fn(async () => { throw new OfflineSubmissionError('IDEMPOTENCY_CONFLICT', reference); }) } as never;
+    const response = await submissionResponse(submissions, {} as never, actor,
+      post({ origin: 'QR', assignmentId: 'c'.repeat(24), vehicleId: 'd'.repeat(24), qrContent: 'valid raw QR payload' }));
+
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual({ error: { code: 'IDEMPOTENCY_CONFLICT',
+      message: 'La clave de sincronización ya está asociada a otros datos. El envío no se reintentará automáticamente; revisa el borrador antes de volver a presentarlo.',
+      retryable: false, reference } });
+  });
 });
