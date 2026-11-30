@@ -1,7 +1,6 @@
 import { createPrivateKey, createPublicKey, sign, verify } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { expect, test } from '@playwright/test';
-import { createVersionOneQr } from './offline-test-qr';
 
 const subject = 'offline-shell-e2e-driver';
 const thirdPartyId = '111111111111111111111111';
@@ -25,20 +24,7 @@ function signedCredential() {
   return { credential: `${signingInput}.${signature}`, expiresAt: new Date(expiresAt * 1000).toISOString(), jwks: keyMaterial.jwks };
 }
 
-async function qrImage(page: import('@playwright/test').Page, text: string) {
-  const matrix = createVersionOneQr(text);
-  const base64 = await page.evaluate(modules => {
-    const quietZone = 4, scale = 10, side = (modules.length + quietZone * 2) * scale;
-    const canvas = document.createElement('canvas'); canvas.width = side; canvas.height = side;
-    const context = canvas.getContext('2d')!; context.fillStyle = '#fff'; context.fillRect(0, 0, side, side);
-    context.fillStyle = '#000';
-    modules.forEach((row, y) => row.forEach((dark, x) => { if (dark) context.fillRect((x + quietZone) * scale, (y + quietZone) * scale, scale, scale); }));
-    return canvas.toDataURL('image/png').split(',')[1];
-  }, matrix);
-  return { name: 'offline-invoice-qr.png', mimeType: 'image/png', buffer: Buffer.from(base64, 'base64') };
-}
-
-test('switches offline and online, and keeps real QR scanning after an offline reload', async ({ page, context }) => {
+test('saves offline invoice details and image across reload before returning online', async ({ page, context }) => {
   await page.goto('/');
   await page.evaluate(async () => {
     await navigator.serviceWorker.ready;
@@ -52,34 +38,48 @@ test('switches offline and online, and keeps real QR scanning after an offline r
   await page.evaluate(async value => window.offlineShellE2e.seedCredential(value.credential, value.expiresAt, value.jwks), ticket);
   const validCredential = await page.evaluate(() => window.offlineShellE2e.hasValidCredential());
   expect(validCredential).toBe(true);
-  await page.evaluate(() => window.offlineShellE2e.preloadQrReader());
-
   await page.goto('/');
   await page.waitForFunction(() => document.querySelector('#root')?.childElementCount);
   await context.setOffline(true);
   await expect(page.getByRole('heading', { name: 'Captura offline de facturas' })).toBeVisible();
 
-  const scanAndSave = async (expectedCount: number) => {
-    await page.getByRole('tab', { name: 'Captura' }).click();
-    await page.getByRole('tab', { name: 'Código QR' }).click();
-    await page.getByRole('combobox', { name: 'Vehículo y asignación' }).click();
-    await page.getByRole('option', { name: /ABC123/ }).click();
-    await page.getByRole('button', { name: 'Leer imagen QR' }).locator('input').setInputFiles(await qrImage(page, 'OFFLINEQR01'));
-    await expect(page.getByText(/El contenido se conservará sin validar localmente/)).toBeVisible();
-    await page.getByRole('button', { name: 'Guardar en este dispositivo' }).click();
-    await page.getByRole('tab', { name: new RegExp(`Pendientes \\(${expectedCount}\\)`) }).click();
-    await expect(page.getByRole('cell', { name: 'Factura QR' }).first()).toBeVisible();
-  };
+  const manualInvoiceNumber = 'OFFLINE-MANUAL-1';
+  const manualImage = { name: 'invoice.png', mimeType: 'image/png', buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/XGQAAAAASUVORK5CYII=', 'base64') };
+  await page.getByRole('combobox', { name: 'Vehículo y asignación' }).click();
+  await page.getByRole('option', { name: /ABC123/ }).click();
+  await page.getByLabel('Fecha de factura').fill('2026-11-29');
+  await page.getByLabel('Hora de factura').fill('10:30');
+  await page.getByLabel('Número de factura').fill(manualInvoiceNumber);
+  await page.getByLabel('NIT del emisor').fill('900111222');
+  await page.getByLabel('Documento del adquiriente').fill('900333444');
+  await page.getByLabel('Valor antes de impuestos').fill('100');
+  await page.getByLabel('IVA').fill('19');
+  await page.getByLabel('Otros impuestos').fill('0');
+  await page.getByLabel('Total').fill('119');
+  await page.getByRole('button', { name: 'Adjuntar imagen de factura' }).locator('input').setInputFiles(manualImage);
+  await page.getByRole('button', { name: 'Guardar en este dispositivo' }).click();
+  await page.getByRole('tab', { name: 'Pendientes (1)' }).click();
+  await expect(page.getByRole('cell', { name: `Factura ${manualInvoiceNumber}` })).toBeVisible();
+  await page.getByRole('button', { name: 'Ver datos' }).first().click();
+  const detail = page.getByRole('dialog', { name: 'Datos de la captura offline' });
+  await expect(detail.getByLabel('Número de factura')).toHaveValue(manualInvoiceNumber);
+  await detail.getByRole('button', { name: 'Ver imagen adjunta' }).click();
+  const viewer = page.getByRole('dialog', { name: 'Imagen de la captura offline' });
+  await expect(viewer.getByRole('img', { name: 'Imagen adjunta a la factura offline' })).toBeVisible();
+  await viewer.getByRole('button', { name: 'Cerrar' }).click();
+  await detail.getByRole('button', { name: 'Cerrar' }).click();
 
-  await scanAndSave(1);
-  await expect(page.getByRole('cell', { name: 'Factura QR' }).first()).toBeVisible();
   await page.reload();
   await expect(page.getByRole('heading', { name: 'Captura offline de facturas' })).toBeVisible();
   await page.getByRole('tab', { name: /Pendientes \(1\)/ }).click();
-  await expect(page.getByRole('cell', { name: 'Factura QR' }).first()).toBeVisible();
-  await scanAndSave(2);
-  await expect(page.getByRole('cell', { name: 'Factura QR' })).toHaveCount(2);
-
+  await expect(page.getByRole('cell', { name: `Factura ${manualInvoiceNumber}` })).toBeVisible();
+  await page.getByRole('button', { name: 'Ver datos' }).first().click();
+  const reopenedDetail = page.getByRole('dialog', { name: 'Datos de la captura offline' });
+  await expect(reopenedDetail.getByLabel('Número de factura')).toHaveValue(manualInvoiceNumber);
+  await reopenedDetail.getByRole('button', { name: 'Ver imagen adjunta' }).click();
+  await expect(page.getByRole('dialog', { name: 'Imagen de la captura offline' })).toBeVisible();
+  await page.getByRole('button', { name: 'Cerrar' }).last().click();
+  await reopenedDetail.getByRole('button', { name: 'Cerrar' }).click();
   const onlineReload = page.waitForEvent('load');
   await context.setOffline(false);
   await onlineReload;

@@ -11718,7 +11718,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Estado y resultado sin payload ni ubicación de imagen",
+            "description": "Estado y resultado. Para un conflicto propio incluye campos permitidos e indicador de imagen; nunca devuelve QR ni ubicación de imagen.",
             "content": {
               "application/json": {
                 "schema": {
@@ -11856,7 +11856,7 @@
             }
           },
           "403": {
-            "description": "Requiere THIRD_PARTY_ADMIN autorizado para el tercero",
+            "description": "Requiere DRIVER propietario o THIRD_PARTY_ADMIN autorizado para el tercero",
             "content": {
               "application/json": {
                 "schema": {
@@ -11984,7 +11984,7 @@
         "x-required-permissions": [
           "invoices:read"
         ],
-        "x-authorization-scope": "Solo conflicto del tercero activo y rol THIRD_PARTY_ADMIN"
+        "x-authorization-scope": "Solo conflicto vigente con imagen, del tercero activo y DRIVER propietario o THIRD_PARTY_ADMIN autorizado"
       }
     },
     "/api/invoice-sync/submissions/{id}/resolution": {
@@ -12596,6 +12596,26 @@
               "null"
             ],
             "maxLength": 500
+          },
+          "reviewFields": {
+            "type": "object",
+            "additionalProperties": false,
+            "description": "Solo presente al consultar un conflicto propio; resumen allowlist sin contenido QR ni candidatos.",
+            "properties": {
+              "invoiceDate": { "type": "string" },
+              "invoiceTime": { "type": "string" },
+              "invoiceNumber": { "type": "string" },
+              "issuerNit": { "type": "string" },
+              "buyerDocument": { "type": "string" },
+              "amount": { "type": "string" },
+              "vatAmount": { "type": "string" },
+              "otherTaxesAmount": { "type": "string" },
+              "totalAmount": { "type": "string" }
+            }
+          },
+          "imageAvailable": {
+            "type": "boolean",
+            "description": "Indica si el conflicto propio conserva una imagen temporal recuperable."
           }
         }
       },

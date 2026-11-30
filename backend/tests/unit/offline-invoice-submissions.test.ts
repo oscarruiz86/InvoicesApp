@@ -302,6 +302,27 @@ describe('offline invoice submission intake', () => {
     expect(page.items[0]).toMatchObject({ reviewFields: { invoiceNumber: 'F-1' }, candidates: [{ id: id('9') }] });
   });
 
+  it('returns only allowlisted own review fields and indicates a recoverable conflict image', async () => {
+    const driver = setup({ existing: submission('CONFLICT') });
+    const result = await driver.service.ownDetails(actor, { id: id('a'), thirdPartyId: id('b') });
+    expect(result).toMatchObject({ reviewFields: payload, imageAvailable: true, record: { ownerSubject: actor.subject } });
+    expect(result.reviewFields).not.toHaveProperty('qrContent');
+    await expect(driver.service.ownDetails(actor, { id: id('a'), thirdPartyId: id('c') })).rejects.toMatchObject({ code: 'SUBMISSION_NOT_FOUND' });
+  });
+
+  it('allows the owner and the current third-party admin to read only a conflicted stored image', async () => {
+    const driver = setup({ existing: submission('CONFLICT') });
+    await expect(driver.service.ownImage(actor, { id: id('a'), thirdPartyId: id('b') })).resolves.toEqual(image);
+    const adminSetup = setup({ existing: submission('CONFLICT'), roles: ['THIRD_PARTY_ADMIN'] });
+    await expect(adminSetup.service.ownImage(admin, { id: id('a'), thirdPartyId: id('b') })).resolves.toEqual(image);
+    await expect(driver.service.ownImage(actor, { id: id('a'), thirdPartyId: id('c') })).rejects.toMatchObject({ code: 'SUBMISSION_NOT_FOUND' });
+    const pending = setup({ existing: submission('PENDING') });
+    await expect(pending.service.ownImage(actor, { id: id('a'), thirdPartyId: id('b') })).rejects.toMatchObject({ code: 'SUBMISSION_NOT_FOUND' });
+    const expiredRecord = { ...submission('CONFLICT'), expiresAt: new Date(now.getTime() - 1) };
+    const expired = setup({ existing: expiredRecord });
+    await expect(expired.service.ownImage(actor, { id: id('a'), thirdPartyId: id('b') })).rejects.toMatchObject({ code: 'SUBMISSION_NOT_FOUND' });
+  });
+
   it('links a duplicate with an explicit reason and candidate id', async () => {
     const adminSetup = setup({ existing: submission('CONFLICT'), roles: ['THIRD_PARTY_ADMIN'] });
     const result = await adminSetup.service.resolveConflict(admin, { id: id('a'), thirdPartyId: id('b'), expectedVersion: 2, action: 'LINK_DUPLICATE',

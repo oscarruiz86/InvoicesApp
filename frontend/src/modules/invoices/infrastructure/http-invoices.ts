@@ -25,7 +25,10 @@ const details = z.object({ invoice, editability }).strict();
 const submission = z.object({ id, thirdPartyId: id, origin: z.enum(['MANUAL', 'QR']), assignmentId: id, vehicleId: id,
   causes: z.array(z.enum(['BUSINESS_DUPLICATE', 'CUFE_DUPLICATE', 'ASSIGNMENT_CLOSED'])), candidateInvoiceIds: z.array(id),
   status: z.enum(['PENDING', 'CONFLICT', 'REQUIRES_CORRECTION', 'SYNCHRONIZED', 'LINKED', 'REJECTED']), version: z.number().int().positive(),
-  createdAt: z.string().datetime(), expiresAt: z.string().datetime().nullable(), resultInvoiceId: id.nullable(), resolutionReason: z.string().max(500).nullable() }).strict();
+  createdAt: z.string().datetime(), expiresAt: z.string().datetime().nullable(), resultInvoiceId: id.nullable(), resolutionReason: z.string().max(500).nullable(),
+  reviewFields: z.object({ invoiceDate: z.string().optional(), invoiceTime: z.string().optional(), invoiceNumber: z.string().optional(), issuerNit: z.string().optional(),
+    buyerDocument: z.string().optional(), amount: z.string().optional(), vatAmount: z.string().optional(), otherTaxesAmount: z.string().optional(), totalAmount: z.string().optional() }).strict().optional(),
+  imageAvailable: z.boolean().optional() }).strict();
 const conflictCandidate = z.object({ id, invoiceNumber: z.string(), issuerNit: z.string(), invoiceDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   cause: z.enum(['BUSINESS_DUPLICATE', 'CUFE_DUPLICATE']) }).strict();
 const conflictItem = z.object({ submission, reviewFields: z.object({ invoiceDate: z.string().optional(), invoiceTime: z.string().optional(), invoiceNumber: z.string().optional(), issuerNit: z.string().optional(),

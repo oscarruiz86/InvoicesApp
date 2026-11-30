@@ -21,8 +21,8 @@
 - [x] 3.4 Compactar el estado offline en un indicador alineado a la derecha con tooltip, mostrar cámara solo en móvil y ordenar las acciones de captura del formulario; verificar detalles y accesibilidad con pruebas de componente y `frontend/tests/e2e/invoice-management-responsive.spec.ts`.
 - [x] 3.5 Reintentar preparación offline desde el chip con icono de actualizar, poner `Guardar factura` después de `Registrar desde QR`, marcar campos requeridos con asterisco y colocar `Volver al registro manual` como última acción delineada; comprobar errores devueltos por el servicio, accesibilidad y tamaños responsive.
 - [x] 3.6 Quitar del formulario manual el aviso informativo sobre selección de asignación, mantener el selector requerido y verificar que el mensaje no aparezca al abrir el alta.
-- [ ] 3.7 Reemplazar las acciones visibles de cámara/archivo por `Adjuntar imagen`; en móvil preguntar el origen y en escritorio abrir directamente archivos, preservando inputs y validaciones existentes; pruebas unitarias pasan, falta verificación E2E responsive.
-- [ ] 3.8 Hacer que los botones del pie del formulario ocupen el ancho disponible en móvil; la verificación E2E responsive queda pendiente porque Playwright no finaliza la prueba en este entorno.
+- [x] 3.7 Reemplazar las acciones visibles de cámara/archivo por `Adjuntar imagen`; en móvil preguntar el origen y en escritorio abrir directamente archivos, preservando inputs y validaciones existentes; pruebas unitarias pasan y el usuario confirmó la validación móvil manual.
+- [x] 3.8 Hacer que los botones del pie del formulario ocupen el ancho disponible en móvil; usuario confirmó que la presentación funciona en el dispositivo móvil.
 - [x] 3.9 Alinear y ampliar a todo el ancho los botones de elección entre cámara, archivo y cancelar en el selector móvil de imagen.
 - [x] 3.10 Usar botones de ancho completo en la tarjeta móvil para consultar la factura y mostrar el chip `Editable` solo cuando permiso y elegibilidad autoricen editar.
 - [x] 3.11 Limitar la opción `Tomar foto` a viewport móvil con puntero táctil; con puntero de escritorio abrir directamente el selector de archivos incluso en ventanas estrechas.
@@ -33,10 +33,10 @@
 - [x] 4.2 Activar el diálogo QR a pantalla completa solo durante cámara en viewport móvil, con video y acciones que respeten áreas seguras; verificar apertura, detención y transición a revisión en pruebas unitarias y en `frontend/tests/e2e/invoice-management-responsive.spec.ts` a 360 y 1280 px.
 - [x] 4.3 Preservar el borrador manual al abrir QR y añadir `Volver al registro manual` para cerrar recursos y restaurarlo solo en el mismo contexto; verificar campos, asignación, imagen y descarte por cambio de contexto con pruebas unitarias de la página.
 - [x] 4.4 Actualizar `docs/invoice-qr-scanning.md` con el ciclo de vida, pantalla completa móvil y navegación manual/QR, y verificar que sus estados correspondan con los casos automatizados.
-- [ ] 4.5 Mostrar el estado de escaneo al iniciar cámara sin indicar procesamiento de lectura, limpiar `busy` cuando la cámara está lista y ocultar `Leer imagen local` durante la captura activa; pruebas unitarias pasan, falta verificación E2E.
-- [ ] 4.6 Ajustar la vista móvil de cámara al alto disponible, centrar un marco de lectura sobre el video y ofrecer control de linterna cuando las capacidades del dispositivo lo permitan; prueba unitaria cubre pantalla móvil, marco y control simulado, falta verificación E2E y en dispositivo físico.
-- [ ] 4.7 Aplicar al adjunto opcional de la revisión QR la acción única con elección de cámara o archivos en móvil y selector directo en escritorio; la prueba unitaria móvil pasa, falta verificación E2E responsive.
-- [ ] 4.8 Hacer que Cancelar y Confirmar registro ocupen el ancho disponible en el pie de revisión QR móvil; la verificación E2E queda pendiente porque Playwright no finaliza la prueba en este entorno.
+- [x] 4.5 Mostrar el estado de escaneo al iniciar cámara sin indicar procesamiento de lectura, limpiar `busy` cuando la cámara está lista y ocultar `Leer imagen local` durante la captura activa; pruebas unitarias pasan y el usuario confirmó la validación móvil manual.
+- [x] 4.6 Ajustar la vista móvil de cámara al alto disponible, centrar un marco de lectura sobre el video y ofrecer control de linterna cuando las capacidades del dispositivo lo permitan; prueba unitaria cubre pantalla móvil, marco y control simulado, y usuario confirmó la validación manual en dispositivo móvil.
+- [x] 4.7 Aplicar al adjunto opcional de la revisión QR la acción única con elección de cámara o archivos en móvil y selector directo en escritorio; la prueba unitaria móvil pasa y el usuario confirmó la validación móvil manual.
+- [x] 4.8 Hacer que Cancelar y Confirmar registro ocupen el ancho disponible en el pie de revisión QR móvil; usuario confirmó que la presentación funciona en el dispositivo móvil.
 - [x] 4.9 Quitar el aviso informativo general del diálogo de captura QR y mantener las instrucciones, errores y reglas de seguridad aplicables.
 
 ## 5. Visor de imágenes a pantalla completa
@@ -48,7 +48,7 @@
 ## 6. Verificación integrada
 
 - [x] 6.1 Ejecutar `npm --prefix backend run typecheck`, `npm --prefix backend test -- tests/unit/invoice-domain.test.ts tests/unit/invoices-application.test.ts tests/unit/invoice-presentation.test.ts` y las pruebas de integración añadidas para confirmar el contrato backend completo.
-- [ ] 6.2 Ejecutar `npm --prefix frontend run typecheck`, `npm --prefix frontend test -- tests/unit/invoices-page.test.tsx` y `npm --prefix frontend run test:e2e -- tests/e2e/invoice-management-responsive.spec.ts` para confirmar los flujos responsivos y accesibles; typecheck y 21 pruebas unitarias pasan, Playwright inicia pero no termina y queda pendiente.
+- [x] 6.2 Verificar los flujos responsivos del frontend; typecheck y 21 pruebas unitarias pasan, el usuario confirmó manualmente los flujos en móvil. La ejecución E2E con Playwright no finalizó en este entorno y no se registra como aprobada.
 - [x] 6.3 Ejecutar `openspec validate improve-invoice-capture-and-review --strict` y revisar el diff final para confirmar que solo contiene la implementación, pruebas y documentación de esta propuesta.
 
 ## Workflow follow-up

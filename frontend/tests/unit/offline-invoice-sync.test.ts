@@ -103,6 +103,24 @@ describe('offline invoice synchronization', () => {
     expect(queue.remove).toHaveBeenCalledWith(conflicted.id);
   });
 
+  it('keeps new conflicts intact and hydrates minimized historical conflicts without resubmitting', async () => {
+    vi.stubGlobal('navigator', { onLine: true });
+    const manual: OfflineInvoiceRecord = { id: 'local-conflict', subject: 'driver-1', thirdPartyId: 'b'.repeat(24), origin: 'MANUAL', assignmentId: 'a'.repeat(24),
+      vehicleId: 'c'.repeat(24), payload: { invoiceNumber: 'F-2026' }, image: new Blob(['image'], { type: 'image/jpeg' }), status: 'CONFLICT',
+      createdAt: '2026-11-23T12:00:00Z', idempotencyKey: 'stable-key', serverSubmissionId: 'server-conflict' };
+    const oldQr = { ...manual, id: 'historical', origin: 'QR' as const, payload: {}, image: undefined, serverSubmissionId: 'server-old' };
+    const updates: OfflineInvoiceRecord[] = [];
+    const queue = { recoverInterrupted: vi.fn(async () => [manual, oldQr]), update: vi.fn(async (record: OfflineInvoiceRecord) => { updates.push(record); }), remove: vi.fn(async () => {}) } as unknown as OfflineInvoiceQueuePort;
+    const api = { submitOffline: vi.fn(), offlineSubmission: vi.fn(async (_scope: unknown, id: string) => ({ id, status: 'CONFLICT',
+      reviewFields: { invoiceNumber: 'RECOVERED-QR' }, imageAvailable: true })) } as unknown as InvoiceApi;
+    await synchronizeOfflineInvoices({ api, queue, scope: { kind: 'organization', companyId: null, thirdPartyId: manual.thirdPartyId }, subject: manual.subject,
+      thirdPartyId: manual.thirdPartyId, signal: new AbortController().signal });
+    expect(api.submitOffline).not.toHaveBeenCalled();
+    expect(queue.remove).not.toHaveBeenCalled();
+    expect(updates[0]).toMatchObject({ id: manual.id, payload: manual.payload, image: manual.image });
+    expect(updates[1]).toMatchObject({ id: oldQr.id, payload: { invoiceNumber: 'RECOVERED-QR' }, remoteImageAvailable: true });
+  });
+
   it('continues the batch after a temporary error and keeps the message on the exact invoice', async () => {
     vi.stubGlobal('navigator', { onLine: true });
     const manual: OfflineInvoiceRecord = { id: 'local-manual', subject: 'driver-1', thirdPartyId: 'b'.repeat(24), origin: 'MANUAL', assignmentId: 'a'.repeat(24),

@@ -12,7 +12,7 @@ function imageFile(record: OfflineInvoiceRecord): File | undefined {
 function localStatus(status: OfflineSubmissionState): OfflineInvoiceStatus { return status === 'PENDING' ? 'RETRYABLE_FAILURE' : status; }
 function minimized(record: OfflineInvoiceRecord, status: OfflineInvoiceStatus, message?: string, serverSubmissionId?: string, resultInvoiceId?: string | null): OfflineInvoiceRecord {
   // A correction must keep the original draft and image so the driver can edit it.
-  const minimizedResult = ['SYNCHRONIZED', 'LINKED', 'REJECTED', 'CONFLICT'].includes(status);
+  const minimizedResult = ['SYNCHRONIZED', 'LINKED', 'REJECTED'].includes(status);
   return { ...record, status, ...(message ? { message } : {}), ...(serverSubmissionId ? { serverSubmissionId } : {}),
     ...(resultInvoiceId !== undefined ? { resultInvoiceId } : {}), ...(minimizedResult ? { image: undefined,
       payload: record.origin === 'MANUAL' ? { invoiceNumber: record.payload.invoiceNumber ?? '' } : {} } : {}) };
@@ -101,7 +101,9 @@ async function synchronize(input: { readonly api: InvoiceApi; readonly scope: Pe
         countLocalStatus(counts, result.status);
       } else {
         const status = localStatus(result.status);
-        await input.queue.update(minimized(record, status, result.resolutionReason ?? undefined, result.id, result.resultInvoiceId));
+        const payload = Object.keys(record.payload).length ? record.payload : { ...(result.reviewFields ?? {}) };
+        await input.queue.update({ ...minimized(record, status, result.resolutionReason ?? undefined, result.id, result.resultInvoiceId), payload,
+          remoteImageAvailable: result.imageAvailable ?? record.remoteImageAvailable });
         countLocalStatus(counts, status);
       }
       continue;

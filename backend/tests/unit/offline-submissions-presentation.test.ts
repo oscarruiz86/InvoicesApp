@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { submissionResponse } from '@/modules/invoice-sync/presentation/submissions';
+import { ownSubmissionImageResponse, submissionResponse } from '@/modules/invoice-sync/presentation/submissions';
 import { OfflineSubmissionError } from '@/modules/invoice-sync/application/submissions';
 
 const actor = { subject: 'driver-1', roles: ['DRIVER'] } as never;
@@ -14,6 +14,28 @@ function post(payload: unknown, withImage = false) {
 }
 
 describe('offline submission presentation validation', () => {
+  it('returns allowlisted owner review fields with no-store caching', async () => {
+    const record = { id: 'a'.repeat(24), thirdPartyId: 'b'.repeat(24), origin: 'QR', assignmentId: 'c'.repeat(24), vehicleId: 'd'.repeat(24),
+      causes: ['BUSINESS_DUPLICATE'], candidateInvoiceIds: ['e'.repeat(24)], status: 'CONFLICT', version: 2, createdAt: new Date(), expiresAt: null,
+      resultInvoiceId: null, resolutionReason: null };
+    const service = { ownDetails: vi.fn(async () => ({ record, reviewFields: { invoiceNumber: 'FAC-1' }, imageAvailable: true })) } as never;
+    const response = await submissionResponse(service, {} as never, actor, new Request(`http://localhost/api/invoice-sync/submissions/${record.id}?${query}`), record.id);
+    expect(response.status).toBe(200);
+    expect(response.headers.get('Cache-Control')).toBe('no-store');
+    const body = await response.json();
+    expect(body).toMatchObject({ reviewFields: { invoiceNumber: 'FAC-1' }, imageAvailable: true, status: 'CONFLICT', candidateInvoiceIds: [] });
+    expect(JSON.stringify(body)).not.toContain('qrContent');
+  });
+
+  it('serves authorized pending images privately without caching', async () => {
+    const submissions = { ownImage: vi.fn(async () => image) } as never;
+    const response = await ownSubmissionImageResponse(submissions, actor, new Request(`http://localhost/image?${query}`), 'a'.repeat(24));
+    expect(response.status).toBe(200);
+    expect(response.headers.get('Cache-Control')).toBe('no-store, private');
+    expect(response.headers.get('X-Content-Type-Options')).toBe('nosniff');
+    expect([...new Uint8Array(await response.arrayBuffer())]).toEqual([1]);
+  });
+
   it('returns the precise safe field error for an invalid manual invoice time', async () => {
     const submissions = { submit: vi.fn() } as never;
     const invoices = { normalizeImage: vi.fn(async () => image) } as never;
