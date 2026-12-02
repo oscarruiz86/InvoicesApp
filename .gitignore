@@ -21,7 +21,12 @@ backend/public/docs-assets/
 /.invoice-images/
 
 # Local agent/editor caches, history, and generated artifacts
-/.agents/
+/.agents/*
+!/.agents/skills/
+/.agents/skills/*
+!/.agents/skills/openspec-efficient-delivery/
+/.agents/skills/openspec-efficient-delivery/*
+!/.agents/skills/openspec-efficient-delivery/**
 /.history/
 /.artifacts/
 /.npm-cache/
