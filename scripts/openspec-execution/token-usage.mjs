@@ -3,7 +3,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { basename, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
-import { validateMetricsReport } from './schemas.mjs';
+import { validateComparisonMetadata, validateMetricsReport } from './schemas.mjs';
 
 const SOURCE = 'Codex session JSONL: event_msg.token_count.info.total_token_usage';
 const COUNTERS = [
@@ -94,11 +94,15 @@ export async function collectCodexTokenMetrics(sessionPaths) {
   };
 }
 
-export function mergeTokenMetrics(report, change, metrics) {
+export function mergeTokenMetrics(report, change, metrics, comparison) {
   if (!report || report.change !== change || !report.metrics || typeof report.metrics !== 'object') {
     throw new Error('Execution report must exist and match --change before token metrics can be merged');
   }
-  const merged = { ...report, metrics: { ...report.metrics, ...metrics } };
+  if (comparison !== undefined) {
+    const errors = validateComparisonMetadata(comparison);
+    if (errors.length) throw new Error(`Invalid comparison metadata: ${errors.join('; ')}`);
+  }
+  const merged = { ...report, metrics: { ...report.metrics, ...metrics }, ...(comparison === undefined ? {} : { comparison }) };
   const errors = validateMetricsReport(merged);
   if (errors.length) throw new Error(`Invalid execution report: ${errors.join('; ')}`);
   return merged;
@@ -110,6 +114,7 @@ function parseArgs(args) {
     if (args[i] === '--session' && args[i + 1]) parsed.sessions.push(args[++i]);
     else if (args[i] === '--change' && args[i + 1]) parsed.change = args[++i];
     else if (args[i] === '--report' && args[i + 1]) parsed.report = args[++i];
+    else if (args[i] === '--comparison' && args[i + 1]) parsed.comparison = args[++i];
     else throw new Error(`Unknown or incomplete option: ${args[i]}`);
   }
   if (!/^[a-z0-9][a-z0-9-]*$/.test(parsed.change ?? '')) throw new Error('Provide a valid --change id');
@@ -118,15 +123,25 @@ function parseArgs(args) {
 }
 
 async function main(args) {
+  if (args.length === 1 && args[0] === '--help') {
+    process.stdout.write('Usage: node scripts/openspec-execution/token-usage.mjs --change <change-id> --session <session.jsonl> [--session <session.jsonl> ...] [--comparison <comparison.json>] [--report <execution-report.json>]\n\nOptions:\n  --change       OpenSpec change id for this execution\n  --session      Explicit Codex session JSONL file; repeat for additional sessions\n  --comparison   Explicit JSON file containing comparison metadata for this execution\n  --report       Existing matching report to update; omit to write metrics to stdout\n  --help         Show this help\n');
+    return;
+  }
   const options = parseArgs(args);
+  let comparison;
+  if (options.comparison) {
+    comparison = JSON.parse(await readFile(resolve(options.comparison), 'utf8'));
+    const errors = validateComparisonMetadata(comparison);
+    if (errors.length) throw new Error(`Invalid comparison metadata: ${errors.join('; ')}`);
+  }
   const metrics = await collectCodexTokenMetrics(options.sessions);
   if (!options.report) {
-    process.stdout.write(`${JSON.stringify({ change: options.change, metrics }, null, 2)}\n`);
+    process.stdout.write(`${JSON.stringify({ change: options.change, metrics, ...(comparison === undefined ? {} : { comparison }) }, null, 2)}\n`);
     return;
   }
   const reportPath = resolve(options.report);
   const report = JSON.parse(await readFile(reportPath, 'utf8'));
-  const merged = mergeTokenMetrics(report, options.change, metrics);
+  const merged = mergeTokenMetrics(report, options.change, metrics, comparison);
   await writeFile(reportPath, `${JSON.stringify(merged, null, 2)}\n`);
   process.stdout.write(`Updated token metrics for ${options.change}: ${metrics.tokensTotal.status}\n`);
 }
