@@ -25,11 +25,33 @@ export function createMetricsReport(input) {
 }
 export function validateMetricsReport(value) {
   const errors = validateReport(value);
+  if (value?.comparison !== undefined) errors.push(...validateComparisonMetadata(value.comparison).map(error => `comparison.${error}`));
   for (const [name, metric] of Object.entries(value?.metrics ?? {})) {
     if (!metric || !['observed', 'unavailable'].includes(metric.status)) errors.push(`invalid metric status: ${name}`);
     if (metric.status === 'unavailable' && !metric.reason) errors.push(`missing unavailable reason: ${name}`);
     if (metric.status === 'observed' && (!('value' in metric) || !metric.source)) errors.push(`observed metric requires value and source: ${name}`);
     if (name.startsWith('tokens') && metric.status === 'observed' && (!Number.isSafeInteger(metric.value) || metric.value < 0)) errors.push(`observed token metric must be a non-negative integer: ${name}`);
+  }
+  return errors;
+}
+
+export function validateComparisonMetadata(comparison) {
+  const errors = [];
+  if (!comparison || typeof comparison !== 'object' || Array.isArray(comparison)) return ['must be an object'];
+  const allowed = new Set(['pairId', 'cohort', 'matchedChange', 'sessionScope', 'domain', 'risk', 'taskCount', 'changedPaths', 'modelProfile', 'validationSet']);
+  for (const key of Object.keys(comparison)) if (!allowed.has(key)) errors.push(`contains unsupported field: ${key}`);
+  for (const key of ['pairId', 'matchedChange', 'domain', 'risk', 'modelProfile']) {
+    if (typeof comparison[key] !== 'string' || !comparison[key].trim()) errors.push(`${key} must be a non-empty string`);
+  }
+  if (!/^[a-z0-9][a-z0-9-]*$/.test(comparison.matchedChange ?? '')) errors.push('matchedChange must be a valid change id');
+  if (!['control', 'pilot'].includes(comparison.cohort)) errors.push('cohort must be control or pilot');
+  if (!['dedicated', 'shared', 'unknown'].includes(comparison.sessionScope)) errors.push('sessionScope must be dedicated, shared, or unknown');
+  if (!['low', 'medium', 'high'].includes(comparison.risk)) errors.push('risk must be low, medium, or high');
+  for (const key of ['taskCount', 'changedPaths']) {
+    if (!Number.isSafeInteger(comparison[key]) || comparison[key] < 0) errors.push(`${key} must be a non-negative integer`);
+  }
+  if (!Array.isArray(comparison.validationSet) || comparison.validationSet.some(item => typeof item !== 'string' || !item.trim()) || new Set(comparison.validationSet).size !== comparison.validationSet.length) {
+    errors.push('validationSet must be an array of unique non-empty strings');
   }
   return errors;
 }
