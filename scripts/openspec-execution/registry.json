@@ -1,0 +1,37 @@
+{
+  "version": 1,
+  "roles": {
+    "developer": { "model": "gpt-6.2-sol", "effort": "medium", "writer": true },
+    "architect": { "model": "gpt-6.2-sol", "effort": "high", "writer": false },
+    "dba": { "model": "gpt-6.2-sol", "effort": "high", "writer": false },
+    "ux": { "model": "gpt-6.2-sol", "effort": "medium", "writer": false },
+    "qa": { "model": "gpt-6-luna", "effort": "high", "writer": false }
+  },
+  "areas": {
+    "backend": { "paths": ["backend/src/**", "backend/tests/**"] },
+    "frontend": { "paths": ["frontend/src/**", "frontend/tests/**"] },
+    "shared": { "paths": ["shared/**"] },
+    "mongodb": { "paths": ["backend/src/**/mongodb/**", "backend/tests/integration/**"] },
+    "contracts": { "paths": ["backend/openapi/**", "backend/src/app/api/**"] },
+    "ux": { "paths": ["frontend/src/**"] },
+    "security": { "paths": ["backend/src/modules/identity/**", "backend/src/modules/organizations/**"] },
+    "tooling": { "paths": ["AGENTS.md", ".gitignore", ".agents/**", ".codex/**", "scripts/openspec-execution/**", "docs/**", "openspec/changes/**", ".artifacts/openspec-execution/**"] }
+  },
+  "validations": {
+    "backend": ["npm --prefix backend run check"],
+    "frontend": ["npm --prefix frontend run check"],
+    "mongodb": ["npm --prefix backend run test:integration"],
+    "contracts": ["npm --prefix backend run openapi:check", "npm --prefix backend run test:http"],
+    "ux": ["npm --prefix frontend run test:e2e"],
+    "shared": ["npm --prefix backend run check", "npm --prefix frontend run check"],
+    "tooling": ["node --test scripts/openspec-execution/tests/*.test.mjs"]
+  },
+  "validationDetails": {
+    "npm --prefix backend run check": { "covers": ["lint", "typecheck", "unit", "architecture"], "requires": ["backend dependencies"] },
+    "npm --prefix frontend run check": { "covers": ["lint", "typecheck", "unit", "architecture"], "requires": ["frontend dependencies"] },
+    "npm --prefix backend run test:integration": { "covers": ["MongoDB integration"], "requires": ["isolated MongoDB test replica set"] },
+    "npm --prefix backend run openapi:check": { "covers": ["OpenAPI lint", "route coverage"], "requires": ["backend dependencies"] },
+    "npm --prefix backend run test:http": { "covers": ["HTTP acceptance"], "requires": ["prepared HTTP environment"] },
+    "npm --prefix frontend run test:e2e": { "covers": ["browser acceptance"], "requires": ["Playwright browser and app environment"] }
+  }
+}

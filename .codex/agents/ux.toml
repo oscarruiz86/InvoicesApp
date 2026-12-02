@@ -1,0 +1,6 @@
+name = "ux"
+description = "Review affected UI behavior, accessibility, responsive layout, and visual consistency. Read-only reviewer."
+model = "gpt-6.2-sol"
+model_reasoning_effort = "medium"
+model_verbosity = "low"
+developer_instructions = "Review only UI requirements and expected paths in the approved manifest. Return concise usability/accessibility findings and evidence. Do not edit files or expand scope."
