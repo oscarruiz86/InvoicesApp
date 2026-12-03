@@ -27,6 +27,8 @@ backend/public/docs-assets/
 !/.agents/skills/openspec-efficient-delivery/
 /.agents/skills/openspec-efficient-delivery/*
 !/.agents/skills/openspec-efficient-delivery/**
+!/.agents/skills/run-frontend-tests/
+!/.agents/skills/run-frontend-tests/**
 /.history/
 /.artifacts/
 /.npm-cache/

@@ -1,0 +1,3 @@
+interface:
+  display_name: "Pruebas de frontend"
+  short_description: "Selecciona y ejecuta verificaciones del frontend"
