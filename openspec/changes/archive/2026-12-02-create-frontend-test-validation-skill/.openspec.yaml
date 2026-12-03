@@ -1,0 +1,4 @@
+schema: spec-driven
+created: 2026-12-02
+goal: Reutilizar la preparación de las pruebas de frontend y ajustar la validación
+  al alcance de cada tarea.
